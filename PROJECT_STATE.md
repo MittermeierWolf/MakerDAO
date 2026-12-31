@@ -742,6 +742,24 @@ show the armored male preview cleanly isolated on the left (all screens) and
 unchanged right-side UI. Details/gaps (generic placeholder outfit + static pose)
 in `docs/native/phase-144-chargen-body-preview.md`.
 
+## Phase 145 — Portrait group sliders
+
+Appearance group 8 ("Portrait") now renders and handles seven sliders using the
+shipped range facts (Look Up/Down -30..30, Turn -45..45, Camera Distance 0.5..0.72,
+Move LR -0.036..0.036, Move UD -0.02..0.1, Background 1..20, Expression
+0..0.13333) with defaults equal to the shipped `portraits.gda` default row.
+`viewer::render_head_portrait` takes `HeadPortraitOptions` (defaults neutral so HUD
+output is unchanged) implementing camera orbit/zoom/offset and a circular backdrop;
+the background uses a provisional 20-colour palette (`portrait_background_color`).
+`dao-game`/`dao-chargen-shot` include the full settings in the cached portrait key,
+so slider edits rerender only on change. New `appearance-portrait-sliders` test;
+ctest 55/55, pytest 526 passed/20 skipped, script_run 253/253. Real-install shots
+`06/07_appearance_portrait_*.bmp` show the seven sliders and a turned portrait over
+a slate-blue backdrop at yaw 13/bg 18. Details/RE facts/gaps (provisional backdrop
+palette, expression not animated, settings not persisted to HUD/save yet) in
+`docs/native/phase-145-chargen-portrait-sliders.md` and
+`docs/reverse-engineering/phase-145-portrait-sliders.md`.
+
 ## Next Move
 
 1. Real combat follow-up (phases 94/95 targeting, hover glow, 1-point contact,

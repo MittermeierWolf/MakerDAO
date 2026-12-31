@@ -42,9 +42,21 @@ bool is_eye_material(const std::string& name) { return name.find("_eye") != std:
 
 }  // namespace
 
+std::array<std::uint8_t, 3> portrait_background_color(int index) {
+  static constexpr std::array<std::array<std::uint8_t, 3>, 20> kColors{{
+      {126, 126, 126}, {92, 108, 128}, {88, 112, 88},  {122, 76, 76},  {104, 88, 126},
+      {78, 112, 112},  {122, 100, 78}, {112, 112, 78}, {98, 98, 110},  {128, 92, 64},
+      {72, 104, 80},   {86, 92, 126},  {126, 92, 102}, {130, 118, 96}, {96, 116, 84},
+      {126, 104, 76},  {112, 70, 82},  {76, 106, 122}, {112, 114, 118}, {126, 110, 74},
+  }};
+  index = std::clamp(index, 1, 20);
+  return kColors[static_cast<std::size_t>(index - 1)];
+}
+
 bool render_head_portrait(const std::vector<dao::render::MeshData>& meshes,
                           const std::vector<dao::render::DrawItem>& items, int size,
-                          std::vector<std::uint8_t>& out_rgba) {
+                          std::vector<std::uint8_t>& out_rgba,
+                          const HeadPortraitOptions& options) {
   if (size <= 0 || meshes.size() != items.size()) {
     return false;
   }
@@ -150,17 +162,39 @@ bool render_head_portrait(const std::vector<dao::render::MeshData>& meshes,
   const double half_size = std::max({extent_x, extent_y, extent_z, 0.08}) * 0.5;
   // 3/4 view: retail party portraits look toward the viewer's right, so orbit
   // the camera to the character's right of the face direction.
+  constexpr double kPi = 3.14159265358979323846;
+  // The slider defaults (-7.5 pitch, 23.5 yaw, 0.675 distance, 0.007/0.038
+  // offsets) are the shipped portraits.gda default row and act as neutral
+  // deltas, preserving the previous 3/4 HUD portrait framing.
+  const double yaw_delta = static_cast<double>(options.yaw - 23.5F) * kPi / 180.0;
+  const double pitch_delta = static_cast<double>(options.pitch - (-7.5F)) * kPi / 180.0;
+  const double horizontal_delta = static_cast<double>(options.horizontal - 0.007F);
+  const double vertical_delta = static_cast<double>(options.vertical - 0.038F);
+  const double distance_scale = options.distance > 0.0001F
+                                    ? static_cast<double>(options.distance) / 0.675
+                                    : 1.0;
   constexpr double kCameraYaw = -0.45;  // radians around +Z
-  const double cosine = std::cos(kCameraYaw);
-  const double sine = std::sin(kCameraYaw);
+  const double camera_yaw = kCameraYaw + yaw_delta;
+  const double cosine = std::cos(camera_yaw);
+  const double sine = std::sin(camera_yaw);
   // Rotate the horizontal forward vector around +Z.
   const double view_x = forward_x * cosine - forward_y * sine;
   const double view_y = forward_x * sine + forward_y * cosine;
   constexpr double kFov = 0.52;  // ~30 degrees vertical
-  const double distance = half_size / std::tan(kFov * 0.5) * 1.18 + half_size * 0.35;
-  const std::array<double, 3> eye{center[0] + view_x * distance, center[1] + view_y * distance,
-                                  center[2] + 0.05 * extent_z};
-  const std::array<double, 3> target{center[0], center[1], center[2] + 0.02 * extent_z};
+  const double distance =
+      (half_size / std::tan(kFov * 0.5) * 1.18 + half_size * 0.35) * distance_scale;
+  const double right_x = -view_y;
+  const double right_y = view_x;
+  const double shift_h = horizontal_delta * 6.0 * half_size;
+  const double shift_v = vertical_delta * 6.0 * half_size;
+  const double horizontal_eye = std::cos(pitch_delta) * distance;
+  const std::array<double, 3> eye{center[0] + view_x * horizontal_eye + right_x * shift_h,
+                                  center[1] + view_y * horizontal_eye + right_y * shift_h,
+                                  center[2] + 0.05 * extent_z + std::sin(pitch_delta) * distance +
+                                      shift_v};
+  const std::array<double, 3> target{center[0] + right_x * shift_h,
+                                     center[1] + right_y * shift_h,
+                                     center[2] + 0.02 * extent_z + shift_v};
   const auto view = make_look_at(eye, target, {0.0, 0.0, 1.0});
   const auto projection = make_perspective(kFov, 1.0, 0.01, distance + half_size * 8.0 + 1.0);
   const auto view_projection = Mat4::multiply(projection, view);
@@ -201,6 +235,17 @@ bool render_head_portrait(const std::vector<dao::render::MeshData>& meshes,
         continue;
       }
       const double coverage = std::clamp(radius - distance_pixels, 0.0, 1.0);
+      if (options.background_enabled) {
+        const double source_alpha = pixel[3] / 255.0;
+        pixel[0] = static_cast<std::uint8_t>(std::lround(
+            pixel[0] * source_alpha + options.background_rgb[0] * (1.0 - source_alpha)));
+        pixel[1] = static_cast<std::uint8_t>(std::lround(
+            pixel[1] * source_alpha + options.background_rgb[1] * (1.0 - source_alpha)));
+        pixel[2] = static_cast<std::uint8_t>(std::lround(
+            pixel[2] * source_alpha + options.background_rgb[2] * (1.0 - source_alpha)));
+        pixel[3] = static_cast<std::uint8_t>(std::lround(255.0 * coverage));
+        continue;
+      }
       if (coverage < 1.0) {
         pixel[3] = static_cast<std::uint8_t>(std::lround(pixel[3] * coverage));
       }

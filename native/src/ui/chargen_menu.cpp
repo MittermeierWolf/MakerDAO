@@ -49,6 +49,91 @@ struct Image {
   [[nodiscard]] bool valid() const { return w > 0 && h > 0 && !rgba.empty(); }
 };
 
+struct PortraitSliderSpec {
+  const char* label;
+  float minimum;
+  float maximum;
+  float step;
+  bool integer;
+};
+
+constexpr PortraitSliderSpec kPortraitSliders[7] = {
+    {"Look Up / Down", -30.0F, 30.0F, 1.0F, false},
+    {"Turn Left / Right", -45.0F, 45.0F, 1.0F, false},
+    {"Camera Distance", 0.5F, 0.72F, 0.005F, false},
+    {"Move Left / Right", -0.036F, 0.036F, 0.004F, false},
+    {"Move Up / Down", -0.02F, 0.1F, 0.01F, false},
+    {"Background", 1.0F, 20.0F, 1.0F, true},
+    {"Expression", 0.0F, 0.13333334F, 0.005F, false},
+};
+
+
+float portrait_slider_number(const ChargenPortraitSettings& settings, int index) {
+  switch (index) {
+    case 0:
+      return settings.pitch;
+    case 1:
+      return settings.yaw;
+    case 2:
+      return settings.distance;
+    case 3:
+      return settings.horizontal;
+    case 4:
+      return settings.vertical;
+    case 5:
+      return static_cast<float>(settings.background);
+    default:
+      return settings.expression;
+  }
+}
+
+void set_portrait_slider(ChargenPortraitSettings& settings, int index, float value) {
+  const auto& spec = kPortraitSliders[index];
+  value = std::clamp(value, spec.minimum, spec.maximum);
+  if (spec.step > 0.0F) {
+    value = spec.minimum + std::round((value - spec.minimum) / spec.step) * spec.step;
+    value = std::clamp(value, spec.minimum, spec.maximum);
+  }
+  switch (index) {
+    case 0:
+      settings.pitch = value;
+      break;
+    case 1:
+      settings.yaw = value;
+      break;
+    case 2:
+      settings.distance = value;
+      break;
+    case 3:
+      settings.horizontal = value;
+      break;
+    case 4:
+      settings.vertical = value;
+      break;
+    case 5:
+      settings.background = std::clamp(static_cast<int>(std::lround(value)), 1, 20);
+      break;
+    default:
+      settings.expression = value;
+      break;
+  }
+}
+
+std::string format_portrait_slider(int index, float value) {
+  char buffer[32];
+  const auto& spec = kPortraitSliders[index];
+  if (spec.integer) {
+    std::snprintf(buffer, sizeof(buffer), "%d", static_cast<int>(std::lround(value)));
+  } else if (index == 0 || index == 1) {
+    std::snprintf(buffer, sizeof(buffer), "%.0f", value);
+  } else if (index == 2 || index == 6) {
+    std::snprintf(buffer, sizeof(buffer), "%.2f", value);
+  } else {
+    std::snprintf(buffer, sizeof(buffer), "%.3f", value);
+  }
+  return buffer;
+}
+
 bool read_image(const std::filesystem::path& prefix, Image& out) {
   std::ifstream size_in(prefix.string() + ".size");
   if (!size_in) {
@@ -416,6 +501,7 @@ struct ChargenMenu::Impl {
   bool voice_preview_pending = false;
   Image portrait;
   Image body_preview;
+  ChargenPortraitSettings portrait_settings;
   std::array<int, 7> spent{};
   std::vector<int> purchased;
   int difficulty_id = 1;
@@ -1402,6 +1488,15 @@ struct ChargenMenu::Impl {
             return hit;
           }
         }
+      } else if (appearance_group == 8) {
+        for (int i = 0; i < 7; ++i) {
+          const Rect row{700.0, 86.0 + i * 34.0, 260.0, 30.0};
+          if (row.contains(sx, sy)) {
+            hit.type = ChargenHitType::AppearanceSlider;
+            hit.index = i;
+            return hit;
+          }
+        }
       }
       return hit;
     }
@@ -1648,6 +1743,18 @@ struct ChargenMenu::Impl {
           bump();
         }
         break;
+      case ChargenHitType::AppearanceSlider: {
+        if (hit.index >= 0 && hit.index < 7) {
+          const double track_x = 710.0;
+          const double track_w = 170.0;
+          const double t = std::clamp((sx - track_x) / track_w, 0.0, 1.0);
+          const auto& spec = kPortraitSliders[hit.index];
+          set_portrait_slider(portrait_settings, hit.index,
+                              spec.minimum + static_cast<float>(t) * (spec.maximum - spec.minimum));
+          bump();
+        }
+        break;
+      }
       case ChargenHitType::NameField:
         name_cursor_focus = 1;
         bump();
@@ -2077,6 +2184,35 @@ struct ChargenMenu::Impl {
         d.text(voice_face, "Test Voice", test.x + test.w * 0.5, test.y + 22.0,
                hovered ? kGoldBright : kGold, 1);
       }
+    } else if (appearance_group == 8) {
+      const FontFace& slider_face = body_face(12, last_scale);
+      const double track_x = 710.0;
+      const double track_w = 170.0;
+      for (int i = 0; i < 7; ++i) {
+        const double row_y = 86.0 + i * 34.0;
+        const bool active = hover.type == ChargenHitType::AppearanceSlider &&
+                            hover.index == i;
+        if (active) {
+          d.fill_rect(580.0, row_y, 390.0, 30.0,
+                      std::array<std::uint8_t, 4>{28, 24, 17, 190}.data());
+        }
+        const auto& spec = kPortraitSliders[i];
+        const float value = portrait_slider_number(portrait_settings, i);
+        const double t = spec.maximum > spec.minimum
+                             ? static_cast<double>(std::clamp(
+                                   (value - spec.minimum) / (spec.maximum - spec.minimum),
+                                   0.0F, 1.0F))
+                             : 0.0;
+        d.text(slider_face, spec.label, 580.0, row_y + 21.0,
+               active ? kGoldBright : kGold, 0);
+        d.fill_rect(track_x, row_y + 12.0, track_w, 7.0,
+                    std::array<std::uint8_t, 4>{52, 44, 32, 230}.data());
+        d.stroke_rect(track_x, row_y + 12.0, track_w, 7.0, kPanelLine, 1.0);
+        d.fill_rect(track_x + t * track_w - 4.0, row_y + 5.0, 8.0, 21.0,
+                    active ? kGoldBright : kGold);
+        d.text(slider_face, format_portrait_slider(i, value), 896.0, row_y + 21.0,
+               active ? kGoldBright : kCream, 0);
+      }
     } else {
       // Slider group selector: left/right arrows; Preset cycles shipped head
       // presets, other slider groups remain placeholders until customisation.
@@ -2460,6 +2596,7 @@ void ChargenMenu::reset() {
   s.voice_preview_pending = false;
   s.portrait = {};
   s.body_preview = {};
+  s.portrait_settings = {};
   s.spent = {};
   s.purchased.clear();
   s.difficulty_id = 1;
@@ -2531,6 +2668,10 @@ bool ChargenMenu::consume_voice_preview() {
   const bool pending = impl_->voice_preview_pending;
   impl_->voice_preview_pending = false;
   return pending;
+}
+
+const ChargenPortraitSettings& ChargenMenu::portrait_settings() const {
+  return impl_->portrait_settings;
 }
 int ChargenMenu::hovered_ability_id() const {
   return impl_->hover.type == ChargenHitType::Ability ? impl_->hover.index : 0;

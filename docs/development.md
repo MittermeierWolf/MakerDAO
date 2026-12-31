@@ -328,8 +328,11 @@ The Appearance Voice group lists `playersoundsets.gda` voices filtered by race/g
 and forwards the selection as `--hero-sound-set` into the fresh save's player sound
 set. The Appearance portrait circle renders the selected race/gender/preset head
 snapshot and the left stage shows a full-body studio preview
-(`viewer::render_paperdoll`); `dao-game` builds/renders both only on race/gender/
-preset change. The Voice
+(`viewer::render_paperdoll`); `dao-game` builds/renders both only when race/gender/
+preset or a Portrait-group slider (pitch/yaw/distance/move LR/UD/background/
+expression) changes. The Portrait group has seven working sliders backed by the
+shipped `portraits.gda` default row and ranges; background colour uses a
+provisional 20-entry palette. The Voice
 group has a Test Voice button that decodes/plays the selected `ss_pc_*` FSB bank
 sample via `decode_soundset_preview`/`VoiceAudioOutput::play_ui_preview`. The selected attribute totals and abilities (`--hero-property`,
 `--hero-ability id:type`) are also written into the fresh save's

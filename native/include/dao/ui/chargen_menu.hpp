@@ -90,6 +90,7 @@ enum class ChargenHitType {
   AppearanceNext,
   AppearanceVoice,
   AppearanceTestVoice,
+  AppearanceSlider,
   DifficultyPicker,
   DifficultyEntry,
   DifficultyOk,
@@ -107,6 +108,18 @@ struct ChargenHit {
 /// rendering.  Baked static chrome comes from chargen.gfx (see
 /// native/tools/bake_chargen_menu.py); dynamic text, icons, selection state,
 /// ability grids and the difficulty dialog are drawn here.
+/// Portrait framing/backdrop controls (retail Appearance "Portrait" group,
+/// sliders ids 50..57; defaults match the shipped portraits.gda default row).
+struct ChargenPortraitSettings {
+  float pitch = -7.5F;        // Look Up / Down, degrees -30..30
+  float yaw = 23.5F;          // Turn Left / Right, degrees -45..45
+  float distance = 0.675F;    // Camera Distance 0.5..0.72
+  float horizontal = 0.007F;  // Move Left / Right -0.036..0.036
+  float vertical = 0.038F;    // Move Up / Down -0.02..0.1
+  int background = 1;         // Background 1..20
+  float expression = 0.0F;    // Expression 0..0.133333
+};
+
 class ChargenMenu {
  public:
   ChargenMenu();
@@ -167,6 +180,8 @@ class ChargenMenu {
   /// True once after the Voice "Test Voice" button was clicked; the host
   /// decodes and plays the selected sound set preview.
   [[nodiscard]] bool consume_voice_preview();
+  /// Current Portrait-group camera/backdrop settings.
+  [[nodiscard]] const ChargenPortraitSettings& portrait_settings() const;
   [[nodiscard]] int hovered_ability_id() const;
   [[nodiscard]] int selected_ability_id() const;
 

@@ -668,6 +668,45 @@ void test_appearance_portrait() {
   CHECK(!(pixel(200, 400)[1] == 200));
 }
 
+void test_appearance_portrait_sliders() {
+  ChargenMenu menu;
+  menu.set_data(make_data());
+  menu.reset();
+  click_race_icon(menu, 2, 0);
+  click_next(menu);
+  CHECK(menu.screen() == ChargenScreen::Appearance);
+  menu.click(471.0, 86.0 + 8.0 * 34.0 + 16.0);
+  CHECK(menu.selected_appearance_group() == 8);
+  const auto& defaults = menu.portrait_settings();
+  CHECK_NEAR(defaults.pitch, -7.5, 1e-4);
+  CHECK_NEAR(defaults.yaw, 23.5, 1e-4);
+  CHECK_NEAR(defaults.distance, 0.675, 1e-4);
+  CHECK_NEAR(defaults.horizontal, 0.007, 1e-4);
+  CHECK_NEAR(defaults.vertical, 0.038, 1e-4);
+  CHECK(defaults.background == 1);
+  CHECK_NEAR(defaults.expression, 0.0, 1e-4);
+  const double track_x = 710.0;
+  const double track_w = 170.0;
+  const auto row_y = [](int row) { return 86.0 + row * 34.0 + 15.0; };
+  menu.click(track_x + 0.5 * track_w, row_y(0));
+  CHECK_NEAR(menu.portrait_settings().pitch, 0.0, 1e-4);
+  menu.click(track_x + track_w, row_y(1));
+  CHECK_NEAR(menu.portrait_settings().yaw, 45.0, 1e-4);
+  menu.click(track_x, row_y(1));
+  CHECK_NEAR(menu.portrait_settings().yaw, -45.0, 1e-4);
+  menu.click(track_x + 0.5 * track_w, row_y(2));
+  CHECK_NEAR(menu.portrait_settings().distance, 0.61, 1e-4);
+  menu.click(track_x + track_w, row_y(5));
+  CHECK(menu.portrait_settings().background == 20);
+  menu.click(track_x, row_y(5));
+  CHECK(menu.portrait_settings().background == 1);
+  menu.click(track_x + 0.5 * track_w, row_y(6));
+  CHECK_NEAR(menu.portrait_settings().expression, 0.065, 1e-3);
+  // Selection and screen stay intact after slider clicks.
+  CHECK(menu.selected_race() == 3);
+  CHECK(menu.screen() == ChargenScreen::Appearance);
+}
+
 void test_mage_uses_spells() {
   ChargenMenu menu;
   menu.set_data(make_data());
@@ -709,5 +748,6 @@ int main() {
                          {"appearance-presets", test_appearance_presets},
                          {"appearance-voices", test_appearance_voice_sets},
                          {"appearance-portrait", test_appearance_portrait},
+                         {"appearance-portrait-sliders", test_appearance_portrait_sliders},
                          {"mage-spells", test_mage_uses_spells}});
 }

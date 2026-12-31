@@ -2432,7 +2432,14 @@ int main(int argc, char** argv) {
     const int race = chargen_menu.selected_race();
     const int gender = chargen_menu.selected_gender();
     const std::string preset = chargen_menu.appearance_preset_name();
-    const std::string key = std::to_string(race) + ":" + std::to_string(gender) + ":" + preset;
+    const auto& portrait_settings = chargen_menu.portrait_settings();
+    char portrait_key_buffer[192];
+    std::snprintf(portrait_key_buffer, sizeof(portrait_key_buffer),
+                  "%d:%d:%s:%.4f:%.4f:%.4f:%.4f:%.4f:%d:%.4f", race, gender, preset.c_str(),
+                  portrait_settings.pitch, portrait_settings.yaw, portrait_settings.distance,
+                  portrait_settings.horizontal, portrait_settings.vertical,
+                  portrait_settings.background, portrait_settings.expression);
+    const std::string key = portrait_key_buffer;
     if (key == chargen_portrait_key) {
       return;
     }
@@ -2446,8 +2453,20 @@ int main(int argc, char** argv) {
     if (dao::viewer::build_player_body(body, *chargen_portrait_manager,
                                        *chargen_portrait_appearances, *chargen_portrait_tables,
                                        player_template, error, preset)) {
+      dao::viewer::HeadPortraitOptions portrait_options;
+      portrait_options.pitch = portrait_settings.pitch;
+      portrait_options.yaw = portrait_settings.yaw;
+      portrait_options.distance = portrait_settings.distance;
+      portrait_options.horizontal = portrait_settings.horizontal;
+      portrait_options.vertical = portrait_settings.vertical;
+      portrait_options.background_enabled = true;
+      const auto background = dao::viewer::portrait_background_color(portrait_settings.background);
+      portrait_options.background_rgb[0] = background[0];
+      portrait_options.background_rgb[1] = background[1];
+      portrait_options.background_rgb[2] = background[2];
       std::vector<std::uint8_t> portrait;
-      if (dao::viewer::render_head_portrait(body.live, body.items, 128, portrait)) {
+      if (dao::viewer::render_head_portrait(body.live, body.items, 128, portrait,
+                                            portrait_options)) {
         chargen_menu.set_portrait(std::move(portrait), 128, 128);
       } else {
         chargen_menu.set_portrait({}, 0, 0);
