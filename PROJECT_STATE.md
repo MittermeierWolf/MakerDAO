@@ -400,16 +400,26 @@ bakes are fixed (slot ring pinned to a visible nested frame; row highlight is
 the square `abilities_I34.dds` PendingHighlight). The canvas paints a black
 alpha-120 scrim behind the book so the dimmed world and the HUD (nav bar,
 portraits, minimap) stay visible around it like the retail screen
-(`hide_hud_for_menu` allows Inventory). `render_paperdoll` now frames the live
-skinned pose at ~85% panel height with a 0.6 rad three-quarter camera and a
-three-light studio rig (`world_lit`). Mouse hover/click + keyboard drive tabs,
+(`hide_hud_for_menu` allows Inventory). Behind the sharp HUD/overlay pass the
+live scene is blurred like the retail screen: `Backend::set_menu_backdrop_blur`
+drives a 25-tap Gaussian in the Vulkan composite shader and a separable box
+blur between the software backend's scene and overlay passes.
+`render_paperdoll` frames the live skinned pose (or companion body) at ~85%
+panel height with a 0.6 rad three-quarter camera, a three-light studio rig
+(`world_lit`) and any equipped weapon riding the sheathed skeleton socket (the
+sword hilt behind the shoulder). Money comes from the loaded save's party gold,
+and the character selector cycles party companions: their UTC template fills
+the equipment slots (area-creature-row fallback when no `--party` list exists),
+their template TLK name (e.g. `Ser Gilmore`) and live follower paper-doll
+render, and every party member's carried `ItemList` joins the shared Party
+Inventory list/count. Mouse hover/click + keyboard drive tabs,
 selection, scrolling, sort cycling, slots, padlock and close (logs `inventory:
-opened character='...' items=N`, `menu: inventory closed`). New hermetic test
+opened character='...' items=N characters=M`, `menu: inventory closed`). New hermetic test
 `inventory-menu` covers state sort/filter/selection/scroll and hit geometry.
-Details and open gaps (no backdrop blur yet; stats come from runtime defaults,
-armor/defense/attack/damage 0 until the stat system exists; paper-doll uses the
-placeholder hero pose and no sheathed weapon mesh; exact ProgressBar fill
-mapping; companion selector/approval bar not implemented):
+Details and open gaps (stats come from runtime defaults, armor/defense/attack/
+damage 0 until the stat system exists; placeholder hero appearance/menu pose;
+companion approval bar and per-character item split; exact ProgressBar fill
+mapping; dynamic scrollbar thumb; item actions):
 `docs/native/phase-135-inventory-ui.md`,
 `docs/reverse-engineering/phase-135-inventory-ui.md`.
 

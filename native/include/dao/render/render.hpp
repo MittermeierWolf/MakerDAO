@@ -220,6 +220,12 @@ class Backend {
   /// artwork uploads out of interactive tab-switch frames).
   virtual void preload_texture(const Texture& texture) { static_cast<void>(texture); }
 
+  /// Blur the HDR/LDR scene behind the sharp HUD/overlay pass while a book
+  /// menu (inventory) is open.  ``radius_px`` is in render pixels; 0 disables.
+  /// Backends without a post chain rasterise the scene into a first pass and
+  /// blur it before replaying the screen-space overlays.
+  virtual void set_menu_backdrop_blur(float radius_px) { static_cast<void>(radius_px); }
+
   /// Apply display/post-processing settings (Video options). Backends that do
   /// not implement the chain ignore this; Vulkan applies it on the next frame.
   virtual void set_render_settings(const RenderSettings& settings) {
@@ -248,6 +254,9 @@ class SoftwareBackend final : public Backend {
   void draw_instanced(const MeshData& mesh, const Texture* texture,
                       const Mat4& view_projection, const Mat4& normals, bool lit,
                       Color colour, std::span<const Instance> instances) override;
+  void set_menu_backdrop_blur(float radius_px) override {
+    backdrop_blur_px_ = radius_px > 0.0F ? radius_px : 0.0F;
+  }
   [[nodiscard]] Surface resolve() override;
 
   /// Rasteriser counters, useful when a frame comes out empty.
@@ -293,6 +302,9 @@ class SoftwareBackend final : public Backend {
                  const RasterVertex& c) const;
   void rasterise_triangle(const DrawItem& item, const RasterVertex& a, const RasterVertex& b,
                           const RasterVertex& c) const;
+  /// Separable box blur of ``color_`` in place (clamped edges), used for the
+  /// inventory-menu backdrop between the scene pass and the overlay pass.
+  void blur_backdrop(int radius) const;
 
   mutable Stats stats_;
   /// Draws are queued and rasterised band-parallel in ``resolve``; each band
@@ -305,6 +317,9 @@ class SoftwareBackend final : public Backend {
   std::int32_t height_ = 0;
   mutable std::vector<std::uint8_t> color_;
   mutable std::vector<float> depth_;
+  /// Menu backdrop blur radius in render pixels (0 = off, set per frame by
+  /// the viewer while a book screen is open).
+  float backdrop_blur_px_ = 0.0F;
 };
 
 }  // namespace dao::render

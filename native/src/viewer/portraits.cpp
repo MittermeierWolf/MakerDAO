@@ -209,53 +209,63 @@ bool render_head_portrait(const std::vector<dao::render::MeshData>& meshes,
   return true;
 }
 
-bool render_paperdoll(const std::vector<dao::render::MeshData>& meshes,
-                      const std::vector<dao::render::DrawItem>& items,
-                      const std::vector<dao::render::Mat4>* palette, int width, int height,
+bool render_paperdoll(const std::vector<PaperdollPart>& parts, int width, int height,
                       std::vector<std::uint8_t>& out_rgba) {
-  if (width <= 0 || height <= 0 || meshes.size() != items.size() || meshes.empty()) {
+  if (width <= 0 || height <= 0 || parts.empty()) {
     return false;
   }
-  // Model-space bounds (Z-up: X left/right, Y front/back, Z up).  When an
-  // animation palette is supplied, bound the *posed* vertices (linear blend
-  // skinning, matching the software rasteriser) so the camera frames the live
-  // stance instead of the bind pose.
+  // Model-space bounds (Z-up: X left/right, Y front/back, Z up).  When a
+  // part supplies an animation palette, bound the *posed* vertices (linear
+  // blend skinning, matching the software rasteriser) and then apply the
+  // part's model-space placement (identity for the body, the socket node for
+  // an attached sheathed weapon), so the camera frames the live stance and
+  // the hilt above the shoulder.
   float minimum[3] = {1.0e9F, 1.0e9F, 1.0e9F};
   float maximum[3] = {-1.0e9F, -1.0e9F, -1.0e9F};
   std::size_t vertices = 0;
-  const bool skinned = palette != nullptr && !palette->empty();
-  for (const auto& mesh : meshes) {
-    for (const auto& vertex : mesh.vertices) {
-      float px = vertex.px;
-      float py = vertex.py;
-      float pz = vertex.pz;
-      if (skinned) {
-        float sx = 0.0F, sy = 0.0F, sz = 0.0F;
-        float total = 0.0F;
-        for (int influence = 0; influence < 4; ++influence) {
-          const float weight = vertex.weights[influence];
-          if (weight == 0.0F || vertex.bones[influence] >= palette->size()) {
-            continue;
+  for (const auto& part : parts) {
+    if (part.meshes == nullptr || part.items == nullptr ||
+        part.meshes->size() != part.items->size() || part.meshes->empty()) {
+      continue;
+    }
+    const bool skinned = part.palette != nullptr && !part.palette->empty();
+    const Mat4& model = part.model;
+    for (const auto& mesh : *part.meshes) {
+      for (const auto& vertex : mesh.vertices) {
+        float px = vertex.px;
+        float py = vertex.py;
+        float pz = vertex.pz;
+        if (skinned) {
+          float sx = 0.0F, sy = 0.0F, sz = 0.0F;
+          float total = 0.0F;
+          for (int influence = 0; influence < 4; ++influence) {
+            const float weight = vertex.weights[influence];
+            if (weight == 0.0F || vertex.bones[influence] >= part.palette->size()) {
+              continue;
+            }
+            const Mat4& bone = (*part.palette)[vertex.bones[influence]];
+            sx += weight * (bone.m[0] * px + bone.m[4] * py + bone.m[8] * pz + bone.m[12]);
+            sy += weight * (bone.m[1] * px + bone.m[5] * py + bone.m[9] * pz + bone.m[13]);
+            sz += weight * (bone.m[2] * px + bone.m[6] * py + bone.m[10] * pz + bone.m[14]);
+            total += weight;
           }
-          const Mat4& bone = (*palette)[vertex.bones[influence]];
-          sx += weight * (bone.m[0] * px + bone.m[4] * py + bone.m[8] * pz + bone.m[12]);
-          sy += weight * (bone.m[1] * px + bone.m[5] * py + bone.m[9] * pz + bone.m[13]);
-          sz += weight * (bone.m[2] * px + bone.m[6] * py + bone.m[10] * pz + bone.m[14]);
-          total += weight;
+          if (total > 1.0e-4F) {
+            px = sx;
+            py = sy;
+            pz = sz;
+          }
         }
-        if (total > 1.0e-4F) {
-          px = sx;
-          py = sy;
-          pz = sz;
-        }
+        const float mx = model.m[0] * px + model.m[4] * py + model.m[8] * pz + model.m[12];
+        const float my = model.m[1] * px + model.m[5] * py + model.m[9] * pz + model.m[13];
+        const float mz = model.m[2] * px + model.m[6] * py + model.m[10] * pz + model.m[14];
+        minimum[0] = std::min(minimum[0], mx);
+        minimum[1] = std::min(minimum[1], my);
+        minimum[2] = std::min(minimum[2], mz);
+        maximum[0] = std::max(maximum[0], mx);
+        maximum[1] = std::max(maximum[1], my);
+        maximum[2] = std::max(maximum[2], mz);
+        ++vertices;
       }
-      minimum[0] = std::min(minimum[0], px);
-      minimum[1] = std::min(minimum[1], py);
-      minimum[2] = std::min(minimum[2], pz);
-      maximum[0] = std::max(maximum[0], px);
-      maximum[1] = std::max(maximum[1], py);
-      maximum[2] = std::max(maximum[2], pz);
-      ++vertices;
     }
   }
   if (vertices == 0 || maximum[2] <= minimum[2]) {
@@ -333,23 +343,39 @@ bool render_paperdoll(const std::vector<dao::render::MeshData>& meshes,
   studio.lights[2].colour[1] = 0.19F;
   studio.lights[2].colour[2] = 0.28F;
   studio.lights[2].colour[3] = 1.0F;
-  for (std::size_t index = 0; index < meshes.size(); ++index) {
-    dao::render::DrawItem item = items[index];
-    item.mesh = &meshes[index];
-    item.transform = view_projection;
-    item.normals = normals;
-    item.lit = true;
-    item.palette = palette != nullptr && !palette->empty() ? palette->data() : nullptr;
-    item.palette_size = palette != nullptr ? static_cast<int>(palette->size()) : 0;
-    item.depth_test = true;
-    item.blend = dao::render::Blend::Opaque;
-    item.alpha_test = true;
-    item.world = Mat4{};
-    item.world_lit = true;
-    item.lighting = studio;
-    item.lightmap = nullptr;
-    item.glow[0] = item.glow[1] = item.glow[2] = item.glow[3] = 0.0F;
-    backend.draw(item);
+  for (const auto& part : parts) {
+    if (part.meshes == nullptr || part.items == nullptr ||
+        part.meshes->size() != part.items->size() || part.meshes->empty()) {
+      continue;
+    }
+    const Mat4 part_view = Mat4::multiply(view_projection, part.model);
+    Mat4 part_normals = normals;
+    if (part.model.m[0] != 1.0F || part.model.m[5] != 1.0F || part.model.m[10] != 1.0F ||
+        part.model.m[1] != 0.0F || part.model.m[4] != 0.0F) {
+      part_normals = part.model;
+      part_normals.m[12] = 0.0F;
+      part_normals.m[13] = 0.0F;
+      part_normals.m[14] = 0.0F;
+    }
+    for (std::size_t index = 0; index < part.meshes->size(); ++index) {
+      dao::render::DrawItem item = (*part.items)[index];
+      item.mesh = &(*part.meshes)[index];
+      item.transform = part_view;
+      item.normals = part_normals;
+      item.lit = true;
+      item.palette = part.palette != nullptr && !part.palette->empty() ? part.palette->data()
+                                                                       : nullptr;
+      item.palette_size = part.palette != nullptr ? static_cast<int>(part.palette->size()) : 0;
+      item.depth_test = true;
+      item.blend = dao::render::Blend::Opaque;
+      item.alpha_test = true;
+      item.world = Mat4{};
+      item.world_lit = true;
+      item.lighting = studio;
+      item.lightmap = nullptr;
+      item.glow[0] = item.glow[1] = item.glow[2] = item.glow[3] = 0.0F;
+      backend.draw(item);
+    }
   }
   auto surface = backend.resolve();
   if (surface.width != width || surface.height != height) {

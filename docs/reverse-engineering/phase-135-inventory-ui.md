@@ -94,3 +94,14 @@ assets are baked under `native/build/menu/` (never committed).
 - Reference screenshot alignment: `invetory_ui.jpeg` 3790x1981, stage scale
   ~2.006, origin ~ (855,297) (fitted on close-X and padlock centroids),
   stage 1024x768.
+- Weapon sockets (`bitm_base` + `weaponparts.gda`): the sheathed longsword row
+  resolves to node `Prop10` while the drawn hand node is `Prop01` (offhand
+  `Prop02`); the inventory paper-doll renders the sheathed node so the hilt
+  sits behind the shoulder. Companion ActorBodies carry their own weapon actor
+  (`equip_owner_body`) whose socket matrix is the owner's `cut_node_world`.
+- Save party facts: `savegame.das` stores party gold in the party struct
+  field `16212` (SaveGame.money) and followers in plot/area rows; when a
+  follower has no `--party` UTC template, the matching area `creature` row's
+  template resref (e.g. `bhn100cr_gilmore` -> "Ser Gilmore" TLK name) supplies
+  the Equipment-page template. Player template `Equip_ItemList` primary weapon
+  set is `SetNumber != 1` (set 1 lives in the same list).

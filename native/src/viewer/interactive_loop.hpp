@@ -990,29 +990,158 @@ void run_interactive_event_loop(Context& ctx) {
     input.player_name = ctx.current_character_name.empty() ? std::string("Player")
                                                            : ctx.current_character_name;
     input.hero_class = ctx.hero_class;
-    input.money = 0;
+    input.money = ctx.loaded_save.has_value() ? std::max(0, ctx.loaded_save->money) : 0;
     input.health = static_cast<int>(std::lround(controlled_health));
     input.max_health = std::max(1, static_cast<int>(std::lround(controlled_max_health)));
     input.resource = 100;
     input.max_resource = 100;
-    if (ctx.player_body.active) {
+    if (ctx.player_body.active &&
+        ctx.player_body.live.size() == ctx.player_body.items.size() &&
+        !ctx.player_body.live.empty()) {
+      // Paper-doll parts: the body itself plus equipped weapon meshes riding
+      // the sheathed back/hip socket of the player's skeleton (the retail
+      // screen shows the sword hilt above the shoulder).
+      std::vector<dao::viewer::PaperdollPart> parts;
+      dao::viewer::PaperdollPart body_part;
+      body_part.meshes = &ctx.player_body.live;
+      body_part.items = &ctx.player_body.items;
+      if (!ctx.player_body.palette.empty()) {
+        body_part.palette = &ctx.player_body.palette;
+      }
+      parts.push_back(body_part);
+      for (const auto& actor : ctx.animated_actors) {
+        if (actor == nullptr || !actor->equip_weapon_model ||
+            !actor->equip_weapon_owner_player || !actor->active || actor->live.empty() ||
+            actor->live.size() != actor->items.size()) {
+          continue;
+        }
+        const std::string& socket = actor->equip_weapon_sheathed_node.empty()
+                                        ? actor->equip_weapon_node
+                                        : actor->equip_weapon_sheathed_node;
+        const dao::render::Mat4* node = ctx.player_body.node_world(socket);
+        if (node == nullptr) {
+          continue;
+        }
+        dao::viewer::PaperdollPart weapon;
+        weapon.meshes = &actor->live;
+        weapon.items = &actor->items;
+        if (!actor->palette.empty()) {
+          weapon.palette = &actor->palette;
+        }
+        weapon.model = *node;
+        parts.push_back(weapon);
+      }
       std::vector<std::uint8_t> paperdoll;
-      if (render_paperdoll(ctx.player_body.live, ctx.player_body.items,
-                           &ctx.player_body.palette, 540, 918, paperdoll)) {
+      if (render_paperdoll(parts, 540, 918, paperdoll)) {
         input.paperdoll_rgba = std::move(paperdoll);
         input.paperdoll_width = 540;
         input.paperdoll_height = 918;
       }
     }
+    // Companions after the hero: character selector order (active party or
+    // sorted followers, same as the HUD).  Their UTC templates supply the
+    // equipment slots and carried items; the live follower body (plus any
+    // equipped weapon riding its skeleton socket) supplies the paper-doll.
+    const int party_count = std::clamp(party_member_count(), 0, dao::ui::kHudPartyMax);
+    for (int index = 1; index < party_count; ++index) {
+      const auto& member = ctx.main_hud_state.party[static_cast<std::size_t>(index)];
+      dao::viewer::InventoryCharacterInput companion;
+      companion.template_resref = member_utc(index);
+      const std::string tag = lower_text(member.key);
+      // Without an explicit --party list, followers only carry a tag; recover
+      // their UTC template from the area creature row with the same tag.
+      if (companion.template_resref.empty()) {
+        for (const auto& object : ctx.area.objects) {
+          if (object.kind == "creature" && object.tag.has_value() &&
+              lower_text(*object.tag) == tag && object.template_resref.has_value()) {
+            companion.template_resref = lower_text(*object.template_resref);
+            break;
+          }
+        }
+      }
+      companion.name = member.name;
+      if ((companion.name.empty() || lower_text(companion.name) == tag) &&
+          !companion.template_resref.empty()) {
+        const std::string display = resolve_template_display_name(
+            ctx.manager, ctx.load_texts(), companion.template_resref, ctx.dialogue_name_cache);
+        if (!display.empty()) {
+          companion.name = display;
+        }
+      }
+      if (companion.name.empty()) {
+        companion.name = companion.template_resref.empty() ? tag : companion.template_resref;
+      }
+      companion.health = member.health;
+      companion.max_health = member.max_health;
+      companion.resource = member.resource;
+      companion.max_resource = member.max_resource;
+      for (auto& actor_ptr : ctx.animated_actors) {
+        ActorBody* body = actor_ptr.get();
+        if (body == nullptr || body->equip_weapon_model || body->source_tag.empty() ||
+            lower_text(body->source_tag) != tag || body->live.empty() ||
+            body->live.size() != body->items.size()) {
+          continue;
+        }
+        std::vector<dao::viewer::PaperdollPart> parts;
+        dao::viewer::PaperdollPart body_part;
+        body_part.meshes = &body->live;
+        body_part.items = &body->items;
+        if (!body->palette.empty()) {
+          body_part.palette = &body->palette;
+        }
+        parts.push_back(body_part);
+        for (auto& weapon_ptr : ctx.animated_actors) {
+          ActorBody* weapon = weapon_ptr.get();
+          if (weapon == nullptr || !weapon->equip_weapon_model ||
+              weapon->equip_owner_body != body || weapon->live.empty() ||
+              weapon->live.size() != weapon->items.size()) {
+            continue;
+          }
+          const std::string& socket = weapon->equip_weapon_sheathed_node.empty()
+                                          ? weapon->equip_weapon_node
+                                          : weapon->equip_weapon_sheathed_node;
+          const dao::render::Mat4* node = body->cut_node_world(socket);
+          if (node == nullptr) {
+            continue;
+          }
+          dao::viewer::PaperdollPart weapon_part;
+          weapon_part.meshes = &weapon->live;
+          weapon_part.items = &weapon->items;
+          if (!weapon->palette.empty()) {
+            weapon_part.palette = &weapon->palette;
+          }
+          weapon_part.model = *node;
+          parts.push_back(weapon_part);
+        }
+        std::vector<std::uint8_t> doll;
+        if (render_paperdoll(parts, 540, 918, doll)) {
+          companion.paperdoll_rgba = std::move(doll);
+          companion.paperdoll_width = 540;
+          companion.paperdoll_height = 918;
+        }
+        break;
+      }
+      input.companions.push_back(std::move(companion));
+    }
     build_inventory_menu_state(ctx.inventory_menu_state, input);
     ctx.inventory_menu_state.time_seconds = ctx.ui_time_seconds;
     ctx.game_menu.open_inventory();
-    std::printf("inventory: opened character='%s' items=%zu\n",
+    std::printf("inventory: opened character='%s' items=%zu characters=%zu\n",
                 ctx.inventory_menu_state.characters.empty()
                     ? ""
                     : ctx.inventory_menu_state.characters.front().name.c_str(),
-                ctx.inventory_menu_state.items.size());
+                ctx.inventory_menu_state.items.size(),
+                ctx.inventory_menu_state.characters.size());
     std::fflush(stdout);
+  };
+  // Per-frame menu backdrop state: the inventory book blurs the live scene
+  // behind its sharp HUD/overlay pass (retail behaviour).
+  const auto sync_menu_backdrop = [&]() {
+    const bool inventory_open =
+        ctx.game_menu.active() && ctx.game_menu.screen == dao::ui::GameMenuScreen::Inventory;
+    const float scale =
+        static_cast<float>(ctx.render_height > 0 ? ctx.render_height : ctx.height) / 1080.0F;
+    ctx.backend.set_menu_backdrop_blur(inventory_open ? 16.0F * scale : 0.0F);
   };
   const auto activate_hud_nav = [&](int index) {
     auto& hud = ctx.main_hud_state;
@@ -3349,6 +3478,7 @@ void run_interactive_event_loop(Context& ctx) {
           const auto cut_view = make_look_at(eye_render, target_render, ctx.world_up);
           const auto cut_projection = Mat4::multiply(
               make_perspective(cut_fov, cut_aspect, ctx.near_plane, ctx.far_plane), cut_view);
+          sync_menu_backdrop();
           ctx.draw_scene(cut_projection, eye_render, target_render);
           if (std::getenv("DAO_DRAW_PROFILE") != nullptr && ++prof_cut_frames % 120 == 0) {
             std::fprintf(stderr,
@@ -3727,6 +3857,7 @@ void run_interactive_event_loop(Context& ctx) {
                                                   ctx.fly_eye[2] + look[2]};
           ctx.player_body.advance_animation(dt, false, ctx.jogging);
           ctx.hover_glow_tag.clear();
+          sync_menu_backdrop();
           ctx.draw_scene(ctx.build_view(ctx.fly_eye, look_target), ctx.fly_eye, look_target);
         } else {
           if (ctx.dialogue.active()) {
@@ -6612,6 +6743,7 @@ void run_interactive_event_loop(Context& ctx) {
                              : "(none)");
           }
           prof_mark(prof_pick_ms);
+          sync_menu_backdrop();
           ctx.draw_scene(walk_projection, walk_eye, walk_target);
           prof_mark(prof_walk_scene_ms);
           if (ctx.hovered_creature != nullptr && ctx.hover_face != nullptr) {

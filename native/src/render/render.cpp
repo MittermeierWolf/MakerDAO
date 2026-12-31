@@ -743,33 +743,63 @@ Surface SoftwareBackend::resolve() {
     std::vector<std::array<std::size_t, 3>> counters(workers, {0, 0, 0});
     std::map<std::string, std::size_t> zfight;
     std::mutex zfight_mutex;
-    pool.run(workers, [this, workers, band_height, &counters, &projected, &zfight,
-                       &zfight_mutex](std::size_t worker) {
-      const int first = static_cast<int>(worker) * band_height;
-      const int last =
-          worker + 1 == workers ? height_ : first + band_height;
-      tls_band_first = first;
-      tls_band_last = last;
-      tls_triangles = tls_fragments = tls_depth_passed = 0;
-      for (std::size_t index = 0; index < queued_.size(); ++index) {
-        // Skip whole items that cannot touch this band. Binning individual
-        // triangles was measured and is slower: the pass costs more than the
-        // setup it saves.
-        if (projected[index].max_y < static_cast<float>(first) ||
-            projected[index].min_y >= static_cast<float>(last)) {
-          continue;
-        }
-        rasterise_item(queued_[index], projected[index]);
+    const auto raster_items = [&](std::size_t begin, std::size_t end) {
+      if (begin >= end) {
+        return;
       }
-      counters[worker] = {tls_triangles, tls_fragments, tls_depth_passed};
-      if (!tls_zfight.empty()) {
-        std::lock_guard<std::mutex> lock(zfight_mutex);
-        for (const auto& [key, count] : tls_zfight) {
-          zfight[key] += count;
+      pool.run(workers, [this, workers, band_height, &counters, &projected, &zfight,
+                         &zfight_mutex, begin, end](std::size_t worker) {
+        const int first = static_cast<int>(worker) * band_height;
+        const int last =
+            worker + 1 == workers ? height_ : first + band_height;
+        tls_band_first = first;
+        tls_band_last = last;
+        tls_triangles = tls_fragments = tls_depth_passed = 0;
+        for (std::size_t index = begin; index < end; ++index) {
+          // Skip whole items that cannot touch this band. Binning individual
+          // triangles was measured and is slower: the pass costs more than the
+          // setup it saves.
+          if (projected[index].max_y < static_cast<float>(first) ||
+              projected[index].min_y >= static_cast<float>(last)) {
+            continue;
+          }
+          rasterise_item(queued_[index], projected[index]);
         }
-        tls_zfight.clear();
+        counters[worker][0] += tls_triangles;
+        counters[worker][1] += tls_fragments;
+        counters[worker][2] += tls_depth_passed;
+        if (!tls_zfight.empty()) {
+          std::lock_guard<std::mutex> lock(zfight_mutex);
+          for (const auto& [key, count] : tls_zfight) {
+            zfight[key] += count;
+          }
+          tls_zfight.clear();
+        }
+      });
+    };
+    // Split point between scene draws and screen-space overlays. HUD, dialogue
+    // and menu quads are the alpha-blended !depth_test items the Vulkan path
+    // also replays after its post chain; the menu backdrop blur only touches
+    // the scene drawn before them so the HUD stays sharp.
+    std::size_t overlay_begin = queued_.size();
+    for (std::size_t index = 0; index < queued_.size(); ++index) {
+      if (!queued_[index].depth_test && queued_[index].blend == Blend::Alpha) {
+        overlay_begin = index;
+        break;
       }
-    });
+    }
+    const int blur_radius =
+        backdrop_blur_px_ > 0.5F ? static_cast<int>(std::lround(backdrop_blur_px_)) : 0;
+    if (blur_radius > 0 && overlay_begin > 0 && overlay_begin < queued_.size()) {
+      raster_items(0, overlay_begin);
+      blur_backdrop(blur_radius);
+      raster_items(overlay_begin, queued_.size());
+    } else {
+      raster_items(0, queued_.size());
+      if (blur_radius > 0) {
+        blur_backdrop(blur_radius);
+      }
+    }
     if (std::getenv("DAO_ZFIGHT_DEBUG") != nullptr && !zfight.empty()) {
       std::vector<std::pair<std::size_t, std::string>> ranked;
       ranked.reserve(zfight.size());
@@ -801,6 +831,77 @@ Surface SoftwareBackend::resolve() {
   surface.height = height_;
   surface.rgba = std::move(color_);
   return surface;
+}
+
+void SoftwareBackend::blur_backdrop(int radius) const {
+  if (radius <= 0 || width_ <= 0 || height_ <= 0 ||
+      color_.size() != static_cast<std::size_t>(width_) * height_ * 4) {
+    return;
+  }
+  const int width = width_;
+  const int height = height_;
+  const int window = radius * 2 + 1;
+  std::vector<std::uint8_t> temp(color_.size());
+  // Horizontal pass: color_ -> temp (clamped edge duplication keeps the
+  // window length constant).
+  for (int y = 0; y < height; ++y) {
+    const std::uint8_t* source = color_.data() + static_cast<std::size_t>(y) * width * 4;
+    std::uint8_t* target = temp.data() + static_cast<std::size_t>(y) * width * 4;
+    int sum[3] = {0, 0, 0};
+    for (int dx = -radius; dx <= radius; ++dx) {
+      const int x = std::clamp(dx, 0, width - 1);
+      for (int channel = 0; channel < 3; ++channel) {
+        sum[channel] += source[x * 4 + channel];
+      }
+    }
+    for (int x = 0; x < width; ++x) {
+      for (int channel = 0; channel < 3; ++channel) {
+        target[x * 4 + channel] = static_cast<std::uint8_t>(sum[channel] / window);
+      }
+      target[x * 4 + 3] = 255;
+      const int leaving = std::clamp(x - radius, 0, width - 1);
+      const int entering = std::clamp(x + radius + 1, 0, width - 1);
+      for (int channel = 0; channel < 3; ++channel) {
+        sum[channel] += source[entering * 4 + channel] - source[leaving * 4 + channel];
+      }
+    }
+  }
+  // Vertical pass: temp -> color_ with one running sum per column. Rows are
+  // streamed sequentially (adding the entering row, dropping the leaving row)
+  // so both reads are cache-friendly; only the sums array is strided by 3.
+  std::vector<int> column_sum(static_cast<std::size_t>(width) * 3, 0);
+  for (int dy = -radius; dy <= radius; ++dy) {
+    const int sy = std::clamp(dy, 0, height - 1);
+    const std::uint8_t* source = temp.data() + static_cast<std::size_t>(sy) * width * 4;
+    for (int x = 0; x < width; ++x) {
+      int* sum = column_sum.data() + static_cast<std::size_t>(x) * 3;
+      sum[0] += source[x * 4 + 0];
+      sum[1] += source[x * 4 + 1];
+      sum[2] += source[x * 4 + 2];
+    }
+  }
+  for (int y = 0; y < height; ++y) {
+    std::uint8_t* target = color_.data() + static_cast<std::size_t>(y) * width * 4;
+    for (int x = 0; x < width; ++x) {
+      const int* sum = column_sum.data() + static_cast<std::size_t>(x) * 3;
+      target[x * 4 + 0] = static_cast<std::uint8_t>(sum[0] / window);
+      target[x * 4 + 1] = static_cast<std::uint8_t>(sum[1] / window);
+      target[x * 4 + 2] = static_cast<std::uint8_t>(sum[2] / window);
+      target[x * 4 + 3] = 255;
+    }
+    const int leaving = std::clamp(y - radius, 0, height - 1);
+    const int entering = std::clamp(y + radius + 1, 0, height - 1);
+    const std::uint8_t* leave_source =
+        temp.data() + static_cast<std::size_t>(leaving) * width * 4;
+    const std::uint8_t* enter_source =
+        temp.data() + static_cast<std::size_t>(entering) * width * 4;
+    for (int x = 0; x < width; ++x) {
+      int* sum = column_sum.data() + static_cast<std::size_t>(x) * 3;
+      sum[0] += enter_source[x * 4 + 0] - leave_source[x * 4 + 0];
+      sum[1] += enter_source[x * 4 + 1] - leave_source[x * 4 + 1];
+      sum[2] += enter_source[x * 4 + 2] - leave_source[x * 4 + 2];
+    }
+  }
 }
 
 }  // namespace dao::render

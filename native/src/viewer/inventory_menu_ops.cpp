@@ -204,28 +204,42 @@ void build_inventory_menu_state(dao::ui::InventoryMenuState& state,
   state.money = std::max(0, input.money);
   state.capacity_max = std::max(1, input.capacity_max);
 
-  dao::ui::InventoryCharacterView character;
-  character.name = input.player_name.empty() ? std::string("Player") : input.player_name;
-  character.health = std::max(0, input.health);
-  character.max_health = std::max(1, input.max_health);
-  character.resource = std::max(0, input.resource);
-  character.max_resource = std::max(1, input.max_resource);
-  character.fatigue = input.fatigue;
-  character.armor = input.armor;
-  character.defense = input.defense;
-  character.attack = input.attack;
-  character.damage = input.damage;
-  character.armor_green = input.armor_green;
-  character.defense_green = input.defense_green;
-  character.attack_green = input.attack_green;
-  character.damage_green = input.damage_green;
-  if (!input.paperdoll_rgba.empty() && input.paperdoll_width > 0 &&
-      input.paperdoll_height > 0 &&
-      input.paperdoll_rgba.size() ==
-          static_cast<std::size_t>(input.paperdoll_width) * input.paperdoll_height * 4) {
-    character.paperdoll.width = input.paperdoll_width;
-    character.paperdoll.height = input.paperdoll_height;
-    character.paperdoll.rgba = input.paperdoll_rgba;
+  struct CharacterSpec {
+    std::string name;
+    std::string template_resref;
+    int health = 0;
+    int max_health = 1;
+    int resource = 0;
+    int max_resource = 1;
+    double fatigue = 0.0;
+    double armor = 0.0;
+    double defense = 0.0;
+    double attack = 0.0;
+    double damage = 0.0;
+    bool armor_green = false;
+    bool defense_green = false;
+    bool attack_green = false;
+    bool damage_green = false;
+    const std::vector<std::uint8_t>* paperdoll_rgba = nullptr;
+    int paperdoll_width = 0;
+    int paperdoll_height = 0;
+  };
+  std::vector<CharacterSpec> characters;
+  characters.push_back(CharacterSpec{
+      input.player_name.empty() ? std::string("Player") : input.player_name, input.player_template,
+      std::max(0, input.health), std::max(1, input.max_health), std::max(0, input.resource),
+      std::max(1, input.max_resource), input.fatigue, input.armor, input.defense, input.attack,
+      input.damage, input.armor_green, input.defense_green, input.attack_green,
+      input.damage_green, &input.paperdoll_rgba, input.paperdoll_width, input.paperdoll_height});
+  for (const auto& companion : input.companions) {
+    characters.push_back(CharacterSpec{
+        companion.name.empty() ? companion.template_resref : companion.name,
+        companion.template_resref, std::max(0, companion.health),
+        std::max(1, companion.max_health), std::max(0, companion.resource),
+        std::max(1, companion.max_resource), companion.fatigue, companion.armor, companion.defense,
+        companion.attack, companion.damage, companion.armor_green, companion.defense_green,
+        companion.attack_green, companion.damage_green, &companion.paperdoll_rgba,
+        companion.paperdoll_width, companion.paperdoll_height});
   }
 
   dao::world::ItemDefs loaded_defs;
@@ -238,84 +252,110 @@ void build_inventory_menu_state(dao::ui::InventoryMenuState& state,
   resolver.texts = input.texts;
   resolver.defs = defs;
 
-  // Parse the character's UTC template for the equipped slots and carried
-  // items (``Equip_ItemList`` / ``ItemList``).
-  if (input.manager != nullptr && !input.player_template.empty()) {
-    std::string entry = input.player_template;
-    if (entry.size() < 4 || lower_ascii(entry.substr(entry.size() - 4)) != ".utc") {
-      entry += ".utc";
+  // The Party Inventory page lists the carried ``ItemList`` of every active
+  // party member (the Equipment page shows only the selected character).
+  int next_order = 0;
+  for (const auto& spec : characters) {
+    dao::ui::InventoryCharacterView character;
+    character.name = spec.name;
+    character.health = spec.health;
+    character.max_health = spec.max_health;
+    character.resource = spec.resource;
+    character.max_resource = spec.max_resource;
+    character.fatigue = spec.fatigue;
+    character.armor = spec.armor;
+    character.defense = spec.defense;
+    character.attack = spec.attack;
+    character.damage = spec.damage;
+    character.armor_green = spec.armor_green;
+    character.defense_green = spec.defense_green;
+    character.attack_green = spec.attack_green;
+    character.damage_green = spec.damage_green;
+    if (spec.paperdoll_rgba != nullptr && !spec.paperdoll_rgba->empty() &&
+        spec.paperdoll_width > 0 && spec.paperdoll_height > 0 &&
+        spec.paperdoll_rgba->size() ==
+            static_cast<std::size_t>(spec.paperdoll_width) * spec.paperdoll_height * 4) {
+      character.paperdoll.width = spec.paperdoll_width;
+      character.paperdoll.height = spec.paperdoll_height;
+      character.paperdoll.rgba = *spec.paperdoll_rgba;
     }
-    try {
-      const auto resolution = input.manager->resolve_variant(entry);
-      if (!resolution.missing() && resolution.winner.has_value()) {
-        const auto document =
-            dao::gff3::parse_gff3(input.manager->read_resolution(resolution),
-                                  resolution.winner->name);
-        if (document.root) {
-          const auto& root = *document.root;
-          if (const auto* equip = find_field(root, "Equip_ItemList"); equip != nullptr) {
-            const auto* slots =
-                std::get_if<std::vector<dao::gff3::StructPtr>>(&equip->value.storage);
-            for (const auto& slot_struct : slots != nullptr ? *slots
-                                                            : std::vector<dao::gff3::StructPtr>{}) {
-              if (!slot_struct) {
-                continue;
+    // Parse the character's UTC template for the equipped slots and carried
+    // items (``Equip_ItemList`` / ``ItemList``).
+    if (input.manager != nullptr && !spec.template_resref.empty()) {
+      std::string entry = spec.template_resref;
+      if (entry.size() < 4 || lower_ascii(entry.substr(entry.size() - 4)) != ".utc") {
+        entry += ".utc";
+      }
+      try {
+        const auto resolution = input.manager->resolve_variant(entry);
+        if (!resolution.missing() && resolution.winner.has_value()) {
+          const auto document =
+              dao::gff3::parse_gff3(input.manager->read_resolution(resolution),
+                                    resolution.winner->name);
+          if (document.root) {
+            const auto& root = *document.root;
+            if (const auto* equip = find_field(root, "Equip_ItemList"); equip != nullptr) {
+              const auto* slots =
+                  std::get_if<std::vector<dao::gff3::StructPtr>>(&equip->value.storage);
+              for (const auto& slot_struct : slots != nullptr ? *slots
+                                                              : std::vector<dao::gff3::StructPtr>{}) {
+                if (!slot_struct) {
+                  continue;
+                }
+                const int slot = slot_from_type_id(static_cast<int>(slot_struct->type_id));
+                if (slot < 0) {
+                  continue;
+                }
+                // Two weapon sets live in the template; the screen shows the
+                // primary set (SetNumber != 1, matching equipment.cpp).
+                if (const auto set = int_field(*slot_struct, "SetNumber");
+                    set.has_value() && *set == 1) {
+                  continue;
+                }
+                const auto resref = text_field(*slot_struct, "TemplateResRef");
+                if (!resref.has_value()) {
+                  continue;
+                }
+                const ItemInfo info = resolver.describe(*resref);
+                character.slot_icons[static_cast<std::size_t>(slot)] = info.icon;
+                character.slot_resrefs[static_cast<std::size_t>(slot)] = *resref;
               }
-              const int slot = slot_from_type_id(static_cast<int>(slot_struct->type_id));
-              if (slot < 0) {
-                continue;
-              }
-              // Two weapon sets live in the template; the screen shows the
-              // primary set (SetNumber != 1, matching equipment.cpp).
-              if (const auto set = int_field(*slot_struct, "SetNumber");
-                  set.has_value() && *set == 1) {
-                continue;
-              }
-              const auto resref = text_field(*slot_struct, "TemplateResRef");
-              if (!resref.has_value()) {
-                continue;
-              }
-              const ItemInfo info = resolver.describe(*resref);
-              character.slot_icons[static_cast<std::size_t>(slot)] = info.icon;
-              character.slot_resrefs[static_cast<std::size_t>(slot)] = *resref;
             }
-          }
-          if (const auto* items = find_field(root, "ItemList"); items != nullptr) {
-            const auto* entries =
-                std::get_if<std::vector<dao::gff3::StructPtr>>(&items->value.storage);
-            int order = 0;
-            for (const auto& entry_struct :
-                 entries != nullptr ? *entries : std::vector<dao::gff3::StructPtr>{}) {
-              if (!entry_struct) {
-                continue;
+            if (const auto* items = find_field(root, "ItemList"); items != nullptr) {
+              const auto* entries =
+                  std::get_if<std::vector<dao::gff3::StructPtr>>(&items->value.storage);
+              for (const auto& entry_struct :
+                   entries != nullptr ? *entries : std::vector<dao::gff3::StructPtr>{}) {
+                if (!entry_struct) {
+                  continue;
+                }
+                const auto resref = text_field(*entry_struct, "TemplateResRef");
+                if (!resref.has_value()) {
+                  continue;
+                }
+                const ItemInfo info = resolver.describe(*resref);
+                dao::ui::InventoryItemView item;
+                item.resref = *resref;
+                item.name = info.name;
+                item.icon = info.icon;
+                item.category = info.category;
+                item.order = next_order++;
+                if (const auto stack = int_field(*entry_struct, "StackCount");
+                    stack.has_value() && *stack > 1) {
+                  item.stack = *stack;
+                }
+                state.items.push_back(std::move(item));
               }
-              const auto resref = text_field(*entry_struct, "TemplateResRef");
-              if (!resref.has_value()) {
-                continue;
-              }
-              const ItemInfo info = resolver.describe(*resref);
-              dao::ui::InventoryItemView item;
-              item.resref = *resref;
-              item.name = info.name;
-              item.icon = info.icon;
-              item.category = info.category;
-              item.order = order++;
-              if (const auto stack = int_field(*entry_struct, "StackCount");
-                  stack.has_value() && *stack > 1) {
-                item.stack = *stack;
-              }
-              state.items.push_back(std::move(item));
             }
           }
         }
+      } catch (const std::exception&) {
+        // A missing template leaves the Equipment page empty (silhouettes only).
       }
-    } catch (const std::exception&) {
-      // A missing template leaves the Equipment page empty (silhouettes only).
     }
+    state.characters.push_back(std::move(character));
   }
-
   state.capacity = static_cast<int>(state.items.size());
-  state.characters.push_back(std::move(character));
   state.character = 0;
   state.tab = dao::ui::InventoryTab::All;
   state.sort_mode = 0;

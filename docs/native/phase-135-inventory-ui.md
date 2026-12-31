@@ -39,7 +39,25 @@ also runs that baker.
   layer, and the renderer paints a full-screen black scrim (alpha 120,
   measured from the retail HUD brightness ratio ~0.53) behind the book so the
   dimmed live world and HUD show around the transparent book edges instead of
-  an opaque black rectangle.
+  an opaque black rectangle. Behind the sharp HUD/overlay pass the live scene
+  is blurred like the retail screen: `Backend::set_menu_backdrop_blur(radius)`
+  is called per frame from the walk/fly/cut draw paths (`sync_menu_backdrop`,
+  16 px at 1080p scaled by render height). Vulkan samples a 25-tap Gaussian in
+  `post_composite.frag` (push constant `bloom.y`), while the software backend
+  splits its queued draws at the first alpha `!depth_test` overlay item and
+  runs a separable box blur (clamped edges, ~10–15 ms at 1080p) between the
+  scene and overlay passes so the HUD stays sharp.
+- **Real party data.** `input.money` comes from the loaded save's party gold
+  (`loaded_save->money`, 0 for a new game). Companion party members follow the
+  hero in the character selector (`--party` templates or sorted followers, same
+  order as the HUD): their UTC template supplies equipment slot icons (UTC
+  fallback from the matching area creature row when no `--party` list exists),
+  their display name resolves from the template TLK name (e.g. `Ser Gilmore`),
+  health/resource mirror the HUD party values, their live follower ActorBody
+  (plus equipped weapon meshes riding the sheathed skeleton socket via
+  `cut_node_world`) renders the paper-doll, and every member's carried
+  `ItemList` joins the shared Party Inventory page and `n / 70` count.
+  `inventory: opened ...` log now also reports `characters=N`.
 - **Static chrome fixes from the reference screen.** `STATIC_DEPTHS` uses the
   gold filigree frame (depth 177, sprite 822) and drops the companion-only
   `approvalBar` (depth 179); the paper-doll keyhole padlock is the reconstructed
@@ -107,20 +125,26 @@ also runs that baker.
 
 ## Known gaps
 
-- **Backdrop blur.** The retail screen shows the live world heavily blurred
-  behind the dimmed backdrop; this phase only dims it (alpha 120 scrim) because
-  the renderer has no screen-space blur pass yet. Tracked as a follow-up.
 - **Paper-doll model fidelity.** It uses the live idle pose, studio lights and
-  the placeholder hero appearance (no sheathed weapon mesh on the shoulder
-  socket, no retail Aedan morph/armor set); the hero name/stats come from the
-  current runtime state (no attributes/derived-stat system yet → armor/defense/
-  attack/damage/fatigue read 0.0, health/resource default 100/100), while the
-  retail screenshot is a different save. No full-body menu-pose/chromakey
-  panel is wired.
+  the loaded character's appearance (the hero currently uses the placeholder
+  template; the sheathed back weapon is now rendered); the retail Aedan
+  screenshot is a different save with a different morph/armor set. Hero
+  name/stats come from the current runtime state (no attributes/derived-stat
+  system yet → armor/defense/attack/damage/fatigue read 0.0, health/resource
+  default 100/100); companion health mirrors the HUD party values (a loaded
+  save whose `SavedCreature` health is 0 shows 1/1 like the HUD). The menu-pose
+  / chromakey panel footage is not wired.
+- **Companion page extras.** The character selector cycles companions and
+  renders their slots/paper-doll, but the companion approval bar (retail depth
+  179) is not drawn and the Equipment page does not yet show their carried
+  items separately from the shared list. Followers without `--party` fall back
+  to the matching area creature row for their UTC template.
 - **Capacity fill** uses a proportional red bar on the 348x9 track
   (`capacity/capacity_max`); the retail screenshot's 2/70 fill reads as a much
   thinner sliver, so the exact ProgressBar fill mapping (mask/scale vs count) is
   still open.
-- `open_inventory` currently builds a single character (controlled hero) with
-  money 0; companions in the character selector, item actions (equip/use/drop)
-  and the approval bar are not implemented.
+- **List scrolling UI.** Wheel/PageUp/PageDown scroll works and the baked base
+  includes the scrollbar chrome, but the scrollbar thumb is not yet dynamic for
+  lists longer than 11 rows.
+- `open_inventory` builds the party list once when opened; item actions
+  (equip/use/drop/transfer) are not implemented and money is read-only.

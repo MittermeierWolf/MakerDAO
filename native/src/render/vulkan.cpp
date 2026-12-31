@@ -124,6 +124,9 @@ class VulkanBackend final : public Backend {
   [[nodiscard]] Surface resolve() override;
   [[nodiscard]] const char* name() const noexcept override { return "vulkan"; }
   void set_render_settings(const RenderSettings& settings) override;
+  void set_menu_backdrop_blur(float radius_px) override {
+    backdrop_blur_px_ = radius_px > 0.0F ? radius_px : 0.0F;
+  }
 
  private:
   struct Buffer {
@@ -246,6 +249,8 @@ class VulkanBackend final : public Backend {
   bool frame_has_world_lit_ = false;
   bool recording_overlay_ = false;
   std::vector<DrawItem> deferred_overlays_;
+  /// Inventory/menu backdrop blur radius in render pixels (0 = off).
+  float backdrop_blur_px_ = 0.0F;
   float display_params_[8] = {0.95F, 0.82F, 1.30F, 0.24F, 1.08F, 1.0F, 1.0F, 1.0F};
   /// Blend mode of the draw currently being recorded (``draw`` -> ``draw_instanced``).
   bool pending_alpha_ = false;
@@ -2760,6 +2765,8 @@ Surface VulkanBackend::resolve() {
         push.c[index] = display_params_[4 + index];
       }
       push.b[0] = bloom_on ? bloom_strength : 0.0F;
+      // Menu backdrop blur (inventory): radius in render pixels, 0 = off.
+      push.b[1] = backdrop_blur_px_ > 0.5F ? backdrop_blur_px_ : 0.0F;
       if (std::getenv("DAO_POST_COPY_ONLY") != nullptr) {
         push.a[0] = 1.0F;
         push.a[1] = 1.0F;
