@@ -128,6 +128,7 @@ add_library(dao_core STATIC
   src/render/render.cpp
   src/ui/font_face.cpp
   src/ui/game_menu.cpp
+  src/ui/inventory_menu.cpp
   src/ui/journal_menu.cpp
   src/ui/main_hud.cpp
   src/ui/options_menu.cpp
@@ -395,6 +396,7 @@ if(SDL2_FOUND)
     src/viewer/dialogue_camera.cpp
     src/viewer/dialogue_session_ops.cpp
     src/viewer/menu_save_ops.cpp
+    src/viewer/inventory_menu_ops.cpp
     src/viewer/journal_menu_ops.cpp
     src/viewer/save_snapshot.cpp
     src/viewer/still_frame.cpp
@@ -418,6 +420,7 @@ dao_add_tool(dao-title-shot)
   dao_add_test(input tests/input_tests.cpp NO_CORE LIBS SDL2::SDL2 NO_TEST)
   dao_add_test(session-state SOURCE tests/session_state_tests.cpp NO_CORE LIBS dao-area-view-lib)
   dao_add_test(journal-menu SOURCE tests/journal_menu_tests.cpp NO_CORE LIBS dao-area-view-lib)
+  dao_add_test(inventory-menu SOURCE tests/inventory_menu_tests.cpp NO_CORE LIBS dao-area-view-lib)
 endif()
 
 dao_add_tool(dao-room-view)

@@ -1737,6 +1737,8 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
       dao::ui::GameMenuState game_menu;
       dao::ui::JournalMenuRenderer journal_menu_renderer(menu_art, &manager);
       dao::ui::JournalMenuState journal_state;
+      dao::ui::InventoryMenuRenderer inventory_menu_renderer(menu_art, &manager);
+      dao::ui::InventoryMenuState inventory_menu_state;
       dao::ui::MainHudRenderer main_hud_renderer(menu_art, manager);
       dao::ui::MainHudState main_hud_state;
       std::vector<std::uint8_t> ui_canvas(static_cast<std::size_t>(width) * height * 4, 0);
@@ -1828,6 +1830,8 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
           .save_menu_renderer = save_menu_renderer,
           .journal_menu_state = journal_state,
           .journal_menu_renderer = journal_menu_renderer,
+          .inventory_menu_state = inventory_menu_state,
+          .inventory_menu_renderer = inventory_menu_renderer,
           .ui_texture = ui_texture,
           .ui_texture_ready = ui_texture_ready,
           .ui_dirty = ui_dirty,
@@ -1900,9 +1904,11 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
         warm_state.open_pause();
         dao::ui::SaveMenuState warm_save_state;
         dao::ui::JournalMenuState warm_journal_state;
+        dao::ui::InventoryMenuState warm_inventory_state;
         game_menu_renderer.render(ui_canvas, width, height, warm_state, warm_save_state,
                                   save_menu_renderer, warm_journal_state,
-                                  journal_menu_renderer, localize_menu);
+                                  journal_menu_renderer, warm_inventory_state,
+                                  inventory_menu_renderer, localize_menu);
         std::fill(ui_canvas.begin(), ui_canvas.end(), std::uint8_t{0});
       }
       const auto redraw_ui_overlay = [&]() { ui_redraw_overlay(ui_wiring_state); };

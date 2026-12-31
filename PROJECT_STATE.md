@@ -83,7 +83,7 @@ hostile hits the controlled character without a click order, the attacker is
 auto-targeted (5 s recent-attacker window, next attacker on death) and
 fought through the normal attack order/approach/swing path, with movement
 suppressing auto-retaliation until the next hit.
-`521 passed, 20 skipped` Python tests; 53/53 ctest.
+`521 passed, 20 skipped` Python tests; 54/54 ctest (adds `inventory-menu`, phase 135).
 The larder dog quest now completes end to end (phase 111): cook agreement
 moves the servants through the scripted command queue and chore animations,
 the pantry door locks, the dog-name popup runs through `sp_module` event 76
@@ -133,10 +133,10 @@ Completed phase narratives and the full historical state were moved to
 
 ## Current numbers (verified 2026-12-27 after phase 101)
 
-- Build: `cmake --build native/build -j 8` clean; `ctest --test-dir native/build --output-on-failure`: 53/53 (~0.9 s, includes `title-screen`, `journal-menu`, `options-menu`, `party-formation`, `script-runner`; phase 128).
+- Build: `cmake --build native/build -j 8` clean; `ctest --test-dir native/build --output-on-failure`: 54/54 (~0.9 s, includes `title-screen`, `journal-menu`, `inventory-menu`, `options-menu`, `party-formation`, `script-runner`; phase 135).
 - Frame time (2026-12-27, phase 100): 1920x1080 Vulkan present ~7.5–8.5 ms/frame (vsync-limited ~120–133 fps) in `bhn100ar_castle_cousland` intro cut and `den360ar_slaver_compound` walking; host work ~1 ms walking (tavern) and ~2 ms walking (41 actors) after caching animation channel maps/inverse bind poses, removing the duplicate cut-body setup and per-item character lighting, and reusing dynamic HUD GPU buffers. Details `docs/native/phase-100-host-frame-time.md`.
 - Lighting (2026-12-27, phase 101): level and character draws now run the original Static1/Ch1 per-pixel model — room `_ll` point lights with exact `cos²(0.5π·d/reach)` falloff, per-room ambient, baked lightmap RGB + alpha-masked static lights, `.mao` normal maps (DXT5nm) and specular masks, Blinn specular with `mml_vFalloffParams`, display gamma/grade, ARL `AtmoData` fog, and `_lc` character lighting with room fill. Batches split per (material, room, lightmap atlas) with shared `MaterialResources`; Vulkan texture descriptors grew to five samplers; `bhn100ar` cold load ~5.8 s / ~1.33 GB RSS for 191 materials; 1080p present remains vsync-bound (~8 ms) and steady-state `DAO_DRAW_PROFILE` host draw is static ~0.25 ms / actor ~0.51 ms in `den360ar_slaver_compound`. Details `docs/native/phase-101-lighting-parity.md`.
-- Python oracle: `.venv/bin/pytest -q`: 519 passed, 20 skipped (~6 s; phase 128).
+- Python oracle: `.venv/bin/pytest -q`: 521 passed, 20 skipped (~6 s; phase 135).
 - Main HUD (2026-12-28, phase 109): `hud profile: draw_hud 0.03 ms` average per
   frame in `arl100ar_redcliffe_village` 1920x1080 walk (130 frames, dummy SDL);
   static HUD quad rebuilds only on state-signature changes, minimap fan/wedge
@@ -380,7 +380,40 @@ pause menu) and remain documented in the phase files.
   `docs/reverse-engineering/phase-99-door-animation-and-dead-rats.md`,
   `docs/reverse-engineering/phase-110-larder-dog-quest-script-chain.md`.
 
-## Latest change — animated title screen, boot intro and menu audio (phase 128)
+## Latest change — in-game Inventory UI (phase 135)
+
+The HUD menu bar's Inventory button (and the `I` key in walking mode) now opens
+a native rebuild of the shipped `inventory.gfx` open-book screen:
+`InventoryMenuRenderer`/`InventoryMenuState` (new
+`native/include/dao/ui/inventory_menu.hpp`, `native/src/ui/inventory_menu.cpp`)
+draw the Equipment page (header, character name bar + arrows, black paper-doll
+panel with gold filigree, 7 stat readouts, 11 equipment slots with UTI item
+icons from atlas regions, XP bar, padlock) and the Party Inventory page (header,
+close X, money pouch/coin, sort picker, 7 category tabs with selected glow,
+rows from the UTC `ItemList` with 36x36 `inventory_I4E` icon frames, square gold
+`PendingHighlight` roll frame, `xN` stack badges and dividers, capacity fill and
+count). Art is baked from the install by `native/tools/bake_inventory_menu.py`
+(also run from `bake_menu.py --mode start`): `inventory_base` uses bookback.gfx
+frame 25 without its opaque BlackBack layer, the gold filigree frame replaces
+the companion-only approval bar, and the previously empty slot/entry highlight
+bakes are fixed (slot ring pinned to a visible nested frame; row highlight is
+the square `abilities_I34.dds` PendingHighlight). The canvas paints a black
+alpha-120 scrim behind the book so the dimmed world and the HUD (nav bar,
+portraits, minimap) stay visible around it like the retail screen
+(`hide_hud_for_menu` allows Inventory). `render_paperdoll` now frames the live
+skinned pose at ~85% panel height with a 0.6 rad three-quarter camera and a
+three-light studio rig (`world_lit`). Mouse hover/click + keyboard drive tabs,
+selection, scrolling, sort cycling, slots, padlock and close (logs `inventory:
+opened character='...' items=N`, `menu: inventory closed`). New hermetic test
+`inventory-menu` covers state sort/filter/selection/scroll and hit geometry.
+Details and open gaps (no backdrop blur yet; stats come from runtime defaults,
+armor/defense/attack/damage 0 until the stat system exists; paper-doll uses the
+placeholder hero pose and no sheathed weapon mesh; exact ProgressBar fill
+mapping; companion selector/approval bar not implemented):
+`docs/native/phase-135-inventory-ui.md`,
+`docs/reverse-engineering/phase-135-inventory-ui.md`.
+
+## Earlier change — animated title screen, boot intro and menu audio (phase 128)
 
 The game shell now renders `startmenu2.gfx` live instead of a static baked
 frame: clouds drift (Cloud1/Cloud2 multiply shadow), parallax layers, fog,
@@ -536,9 +569,9 @@ logs, and `bhn100ar` larder combat music switch/switch-back logs.
    shadow partitions/contact shadows, light-probe cubemaps, origin player
    appearance/equipment, minimap POI/note icons and room-outline fidelity,
    quickbar/nameplate, camera framing).  The core HUD (portraits/menu
-   bar/minimap) is in place since phase 109; remaining screens (Inventory,
-   Character Record, Spells & Talents, Skills, Tactics, Party, area map)
-   still need renderers.
+   bar/minimap) is in place since phase 109 and the Inventory book screen is
+   in place since phase 135; remaining screens (Character Record, Spells &
+   Talents, Skills, Tactics, Party, area map) still need renderers.
 5. Audio fidelity follow-ups (phase 127 baseline in place): decode the FMOD
    event graph/music state machine (`#music:` switches, ducking,
    `SetMusicIntensity`, combat/death transitions), read sound-set GDA tables

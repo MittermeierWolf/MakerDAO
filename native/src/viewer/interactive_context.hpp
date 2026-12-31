@@ -202,4 +202,6 @@
   X(195, pending_script_requests) \
   X(196, ambient_animations) \
   X(197, apply_audio_settings) \
-  X(198, save_menu_renderer)
+  X(198, save_menu_renderer) \
+  X(199, inventory_menu_state) \
+  X(200, inventory_menu_renderer)

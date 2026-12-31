@@ -1,0 +1,326 @@
+#include "viewer/inventory_menu_ops.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cctype>
+#include <cmath>
+#include <map>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+#include "dao/content/resource_manager.hpp"
+#include "dao/gff3/gff3.hpp"
+#include "dao/world/item_defs.hpp"
+
+namespace dao::viewer {
+
+namespace {
+
+std::string lower_ascii(std::string value) {
+  for (char& character : value) {
+    if (character >= 'A' && character <= 'Z') {
+      character = static_cast<char>(character - 'A' + 'a');
+    }
+  }
+  return value;
+}
+
+std::string trim_text(std::string value) {
+  while (!value.empty() && (value.back() == '\0' || value.back() == ' ' ||
+                            value.back() == '\r' || value.back() == '\n')) {
+    value.pop_back();
+  }
+  std::size_t start = 0;
+  while (start < value.size() && (value[start] == ' ' || value[start] == '\r' ||
+                                  value[start] == '\n' || value[start] == '\t')) {
+    ++start;
+  }
+  return value.substr(start);
+}
+
+const dao::gff3::Field3* find_field(const dao::gff3::Struct3& structure,
+                                    std::string_view label) {
+  return structure.find(label);
+}
+
+std::optional<std::string> text_field(const dao::gff3::Struct3& structure,
+                                      std::string_view label) {
+  const auto* field = find_field(structure, label);
+  if (field == nullptr) {
+    return std::nullopt;
+  }
+  if (const auto* text = std::get_if<std::string>(&field->value.storage); text != nullptr) {
+    std::string cleaned = trim_text(*text);
+    if (!cleaned.empty()) {
+      return cleaned;
+    }
+  }
+  return std::nullopt;
+}
+
+std::optional<int> int_field(const dao::gff3::Struct3& structure, std::string_view label) {
+  const auto* field = find_field(structure, label);
+  if (field == nullptr) {
+    return std::nullopt;
+  }
+  if (const auto* value = std::get_if<std::int64_t>(&field->value.storage); value != nullptr) {
+    return static_cast<int>(*value);
+  }
+  return std::nullopt;
+}
+
+/// Maps a UTC ``Equip_ItemList`` type id (the bit index of ``bitm_base.gda``
+/// column 10011) onto the inventory screen's slot order.
+int slot_from_type_id(int type_id) {
+  switch (type_id) {
+    case 0:
+      return static_cast<int>(dao::ui::InventorySlot::Weapon1);
+    case 5:
+      return static_cast<int>(dao::ui::InventorySlot::Helm);
+    case 7:
+      return static_cast<int>(dao::ui::InventorySlot::Gloves);
+    case 4:
+      return static_cast<int>(dao::ui::InventorySlot::Armor);
+    case 6:
+      return static_cast<int>(dao::ui::InventorySlot::Boots);
+    case 2:
+      return static_cast<int>(dao::ui::InventorySlot::Ammo);
+    case 1:
+      return static_cast<int>(dao::ui::InventorySlot::Weapon2);
+    case 12:
+      return static_cast<int>(dao::ui::InventorySlot::Belt);
+    case 11:
+      return static_cast<int>(dao::ui::InventorySlot::Amulet);
+    case 9:
+      return static_cast<int>(dao::ui::InventorySlot::Ring1);
+    case 10:
+      return static_cast<int>(dao::ui::InventorySlot::Ring2);
+    default:
+      return -1;
+  }
+}
+
+/// Category bucket from the ``bitm_base.gda`` row name (the 2DA has no
+/// dedicated inventory-tab column; the name prefixes identify the classes:
+/// "Weapon - Longsword", "Armor - Light", "Other - Ring", ...).
+dao::ui::InventoryTab category_from_base_name(const std::string& base_name) {
+  const std::string name = lower_ascii(base_name);
+  const auto starts = [&](std::string_view prefix) {
+    return name.rfind(prefix, 0) == 0;
+  };
+  if (starts("weapon") || starts("mage weapon") || starts("shield") ||
+      starts("ambient - shield") || starts("creature weapon")) {
+    return dao::ui::InventoryTab::Weapons;
+  }
+  if (starts("armor") || starts("clothing") || starts("helmet") || starts("gloves") ||
+      starts("boots")) {
+    return dao::ui::InventoryTab::Armor;
+  }
+  if (starts("other - ring") || starts("other - amulet") || starts("other - belt") ||
+      starts("dog")) {
+    return dao::ui::InventoryTab::Accessories;
+  }
+  if (starts("other - herbalism") || starts("other - poison") || starts("other - trap") ||
+      starts("crafting recipe")) {
+    return dao::ui::InventoryTab::Reagents;
+  }
+  if (starts("other - codex") || starts("gift") || starts("other - key") || starts("rune")) {
+    return dao::ui::InventoryTab::Plot;
+  }
+  return dao::ui::InventoryTab::Other;
+}
+
+struct ItemInfo {
+  std::string name;
+  std::string icon;
+  dao::ui::InventoryTab category = dao::ui::InventoryTab::Other;
+};
+
+struct ItemResolver {
+  const dao::content::ResourceManager* manager = nullptr;
+  const TalkTexts* texts = nullptr;
+  const dao::world::ItemDefs* defs = nullptr;
+  std::map<std::string, ItemInfo> cache;
+
+  ItemInfo describe(const std::string& resref) {
+    const std::string key = lower_ascii(resref);
+    if (const auto found = cache.find(key); found != cache.end()) {
+      return found->second;
+    }
+    ItemInfo info;
+    info.name = resref;
+    if (manager != nullptr && !resref.empty()) {
+      try {
+        const auto resolution = manager->resolve_variant(resref + ".uti");
+        if (!resolution.missing() && resolution.winner.has_value()) {
+          const auto document =
+              dao::gff3::parse_gff3(manager->read_resolution(resolution),
+                                    resolution.winner->name);
+          if (document.root) {
+            const auto& root = *document.root;
+            if (const auto* loc = find_field(root, "LocalizedName"); loc != nullptr) {
+              if (const auto* locstring =
+                      std::get_if<dao::gff3::LocString>(&loc->value.storage);
+                  locstring != nullptr && texts != nullptr) {
+                std::string name = resolve_locstring_display(*locstring, *texts);
+                name = trim_text(std::move(name));
+                if (!name.empty()) {
+                  info.name = name;
+                }
+              }
+            }
+            if (const auto icon = text_field(root, "Icon"); icon.has_value()) {
+              info.icon = *icon;
+            }
+            if (defs != nullptr) {
+              if (const auto base_item = int_field(root, "BaseItem"); base_item.has_value()) {
+                if (const auto* row = defs->lookup(*base_item); row != nullptr) {
+                  info.category = category_from_base_name(row->name);
+                  if (info.name == resref) {
+                    info.name = row->name;
+                  }
+                }
+              }
+            }
+          }
+        }
+      } catch (const std::exception&) {
+        // Unreadable item template: keep the resref fallback.
+      }
+    }
+    cache.emplace(key, info);
+    return info;
+  }
+};
+
+}  // namespace
+
+void build_inventory_menu_state(dao::ui::InventoryMenuState& state,
+                                const InventoryMenuModelInput& input) {
+  state.clear();
+  state.money = std::max(0, input.money);
+  state.capacity_max = std::max(1, input.capacity_max);
+
+  dao::ui::InventoryCharacterView character;
+  character.name = input.player_name.empty() ? std::string("Player") : input.player_name;
+  character.health = std::max(0, input.health);
+  character.max_health = std::max(1, input.max_health);
+  character.resource = std::max(0, input.resource);
+  character.max_resource = std::max(1, input.max_resource);
+  character.fatigue = input.fatigue;
+  character.armor = input.armor;
+  character.defense = input.defense;
+  character.attack = input.attack;
+  character.damage = input.damage;
+  character.armor_green = input.armor_green;
+  character.defense_green = input.defense_green;
+  character.attack_green = input.attack_green;
+  character.damage_green = input.damage_green;
+  if (!input.paperdoll_rgba.empty() && input.paperdoll_width > 0 &&
+      input.paperdoll_height > 0 &&
+      input.paperdoll_rgba.size() ==
+          static_cast<std::size_t>(input.paperdoll_width) * input.paperdoll_height * 4) {
+    character.paperdoll.width = input.paperdoll_width;
+    character.paperdoll.height = input.paperdoll_height;
+    character.paperdoll.rgba = input.paperdoll_rgba;
+  }
+
+  dao::world::ItemDefs loaded_defs;
+  const dao::world::ItemDefs* defs = nullptr;
+  if (input.manager != nullptr && dao::world::load_item_defs(*input.manager, loaded_defs)) {
+    defs = &loaded_defs;
+  }
+  ItemResolver resolver;
+  resolver.manager = input.manager;
+  resolver.texts = input.texts;
+  resolver.defs = defs;
+
+  // Parse the character's UTC template for the equipped slots and carried
+  // items (``Equip_ItemList`` / ``ItemList``).
+  if (input.manager != nullptr && !input.player_template.empty()) {
+    std::string entry = input.player_template;
+    if (entry.size() < 4 || lower_ascii(entry.substr(entry.size() - 4)) != ".utc") {
+      entry += ".utc";
+    }
+    try {
+      const auto resolution = input.manager->resolve_variant(entry);
+      if (!resolution.missing() && resolution.winner.has_value()) {
+        const auto document =
+            dao::gff3::parse_gff3(input.manager->read_resolution(resolution),
+                                  resolution.winner->name);
+        if (document.root) {
+          const auto& root = *document.root;
+          if (const auto* equip = find_field(root, "Equip_ItemList"); equip != nullptr) {
+            const auto* slots =
+                std::get_if<std::vector<dao::gff3::StructPtr>>(&equip->value.storage);
+            for (const auto& slot_struct : slots != nullptr ? *slots
+                                                            : std::vector<dao::gff3::StructPtr>{}) {
+              if (!slot_struct) {
+                continue;
+              }
+              const int slot = slot_from_type_id(static_cast<int>(slot_struct->type_id));
+              if (slot < 0) {
+                continue;
+              }
+              // Two weapon sets live in the template; the screen shows the
+              // primary set (SetNumber != 1, matching equipment.cpp).
+              if (const auto set = int_field(*slot_struct, "SetNumber");
+                  set.has_value() && *set == 1) {
+                continue;
+              }
+              const auto resref = text_field(*slot_struct, "TemplateResRef");
+              if (!resref.has_value()) {
+                continue;
+              }
+              const ItemInfo info = resolver.describe(*resref);
+              character.slot_icons[static_cast<std::size_t>(slot)] = info.icon;
+              character.slot_resrefs[static_cast<std::size_t>(slot)] = *resref;
+            }
+          }
+          if (const auto* items = find_field(root, "ItemList"); items != nullptr) {
+            const auto* entries =
+                std::get_if<std::vector<dao::gff3::StructPtr>>(&items->value.storage);
+            int order = 0;
+            for (const auto& entry_struct :
+                 entries != nullptr ? *entries : std::vector<dao::gff3::StructPtr>{}) {
+              if (!entry_struct) {
+                continue;
+              }
+              const auto resref = text_field(*entry_struct, "TemplateResRef");
+              if (!resref.has_value()) {
+                continue;
+              }
+              const ItemInfo info = resolver.describe(*resref);
+              dao::ui::InventoryItemView item;
+              item.resref = *resref;
+              item.name = info.name;
+              item.icon = info.icon;
+              item.category = info.category;
+              item.order = order++;
+              if (const auto stack = int_field(*entry_struct, "StackCount");
+                  stack.has_value() && *stack > 1) {
+                item.stack = *stack;
+              }
+              state.items.push_back(std::move(item));
+            }
+          }
+        }
+      }
+    } catch (const std::exception&) {
+      // A missing template leaves the Equipment page empty (silhouettes only).
+    }
+  }
+
+  state.capacity = static_cast<int>(state.items.size());
+  state.characters.push_back(std::move(character));
+  state.character = 0;
+  state.tab = dao::ui::InventoryTab::All;
+  state.sort_mode = 0;
+  state.list_scroll = 0;
+  state.selected_item = state.items.empty() ? -1 : 0;
+}
+
+}  // namespace dao::viewer

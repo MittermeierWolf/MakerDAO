@@ -209,4 +209,154 @@ bool render_head_portrait(const std::vector<dao::render::MeshData>& meshes,
   return true;
 }
 
+bool render_paperdoll(const std::vector<dao::render::MeshData>& meshes,
+                      const std::vector<dao::render::DrawItem>& items,
+                      const std::vector<dao::render::Mat4>* palette, int width, int height,
+                      std::vector<std::uint8_t>& out_rgba) {
+  if (width <= 0 || height <= 0 || meshes.size() != items.size() || meshes.empty()) {
+    return false;
+  }
+  // Model-space bounds (Z-up: X left/right, Y front/back, Z up).  When an
+  // animation palette is supplied, bound the *posed* vertices (linear blend
+  // skinning, matching the software rasteriser) so the camera frames the live
+  // stance instead of the bind pose.
+  float minimum[3] = {1.0e9F, 1.0e9F, 1.0e9F};
+  float maximum[3] = {-1.0e9F, -1.0e9F, -1.0e9F};
+  std::size_t vertices = 0;
+  const bool skinned = palette != nullptr && !palette->empty();
+  for (const auto& mesh : meshes) {
+    for (const auto& vertex : mesh.vertices) {
+      float px = vertex.px;
+      float py = vertex.py;
+      float pz = vertex.pz;
+      if (skinned) {
+        float sx = 0.0F, sy = 0.0F, sz = 0.0F;
+        float total = 0.0F;
+        for (int influence = 0; influence < 4; ++influence) {
+          const float weight = vertex.weights[influence];
+          if (weight == 0.0F || vertex.bones[influence] >= palette->size()) {
+            continue;
+          }
+          const Mat4& bone = (*palette)[vertex.bones[influence]];
+          sx += weight * (bone.m[0] * px + bone.m[4] * py + bone.m[8] * pz + bone.m[12]);
+          sy += weight * (bone.m[1] * px + bone.m[5] * py + bone.m[9] * pz + bone.m[13]);
+          sz += weight * (bone.m[2] * px + bone.m[6] * py + bone.m[10] * pz + bone.m[14]);
+          total += weight;
+        }
+        if (total > 1.0e-4F) {
+          px = sx;
+          py = sy;
+          pz = sz;
+        }
+      }
+      minimum[0] = std::min(minimum[0], px);
+      minimum[1] = std::min(minimum[1], py);
+      minimum[2] = std::min(minimum[2], pz);
+      maximum[0] = std::max(maximum[0], px);
+      maximum[1] = std::max(maximum[1], py);
+      maximum[2] = std::max(maximum[2], pz);
+      ++vertices;
+    }
+  }
+  if (vertices == 0 || maximum[2] <= minimum[2]) {
+    return false;
+  }
+  const double center[3] = {0.5 * (minimum[0] + maximum[0]), 0.5 * (minimum[1] + maximum[1]),
+                            0.5 * (minimum[2] + maximum[2])};
+  const double body_height = maximum[2] - minimum[2];
+  const double body_width = std::max(static_cast<double>(maximum[0] - minimum[0]),
+                                     static_cast<double>(maximum[1] - minimum[1]));
+  // Front three-quarter view: same orbit convention as the HUD portraits
+  // (character faces +Y; camera moved toward the viewer's right).
+  constexpr double kCameraYaw = -0.6;
+  const double cosine = std::cos(kCameraYaw);
+  const double sine = std::sin(kCameraYaw);
+  const double view_x = 0.0 * cosine - 1.0 * sine;
+  const double view_y = 0.0 * sine + 1.0 * cosine;
+  constexpr double kFov = 0.52;  // ~30 degrees vertical
+  const double aspect = static_cast<double>(width) / static_cast<double>(height);
+  const double half_height = body_height * 0.5;
+  const double half_width = body_width * 0.5 / aspect;
+  // Fill ~85% of the panel height like the retail inventory paper-doll.
+  const double half_size = std::max(half_height, half_width) * 1.16;
+  const double distance = half_size / std::tan(kFov * 0.5) + half_size * 0.02;
+  const std::array<double, 3> eye{center[0] + view_x * distance, center[1] + view_y * distance,
+                                  center[2] + body_height * 0.02};
+  const std::array<double, 3> target{center[0], center[1], center[2] - body_height * 0.01};
+  const auto view = make_look_at(eye, target, {0.0, 0.0, 1.0});
+  const auto projection =
+      make_perspective(kFov, aspect, 0.02, distance + half_size * 8.0 + 2.0);
+  const auto view_projection = Mat4::multiply(projection, view);
+  // View-space rotation for the legacy headlight normal shading.
+  Mat4 normals = view;
+  normals.m[12] = 0.0F;
+  normals.m[13] = 0.0F;
+  normals.m[14] = 0.0F;
+
+  dao::render::SoftwareBackend backend;
+  backend.begin_frame(width, height, dao::render::Color{0, 0, 0, 0});
+  // Studio lighting for the menu preview: warm key light from the camera's
+  // upper right, cool fill from the left, low ambient. Lighting space is the
+  // character's model space (Z-up, facing +Y) so the highlight direction stays
+  // fixed relative to the turned paper-doll pose.
+  dao::render::WorldLighting studio;
+  studio.count = 3;
+  studio.ambient[0] = 0.17F;
+  studio.ambient[1] = 0.18F;
+  studio.ambient[2] = 0.21F;
+  studio.ambient[3] = 1.0F;
+  // Cool key/rim from the screen's upper left (front-left of the character),
+  // like the retail frame's blue-white highlight edge.
+  studio.lights[0].position[0] = 0.85F;
+  studio.lights[0].position[1] = 0.15F;
+  studio.lights[0].position[2] = 2.0F;
+  studio.lights[0].reach = 4.5F;
+  studio.lights[0].colour[0] = 0.95F;
+  studio.lights[0].colour[1] = 0.99F;
+  studio.lights[0].colour[2] = 1.08F;
+  studio.lights[0].colour[3] = 1.0F;
+  // Warm low bounce on the legs/boots.
+  studio.lights[1].position[0] = 0.25F;
+  studio.lights[1].position[1] = 1.15F;
+  studio.lights[1].position[2] = 0.25F;
+  studio.lights[1].reach = 2.6F;
+  studio.lights[1].colour[0] = 0.45F;
+  studio.lights[1].colour[1] = 0.26F;
+  studio.lights[1].colour[2] = 0.13F;
+  studio.lights[1].colour[3] = 1.0F;
+  // Dim cool fill from the opposite side so the shadow side stays readable.
+  studio.lights[2].position[0] = -1.3F;
+  studio.lights[2].position[1] = 0.9F;
+  studio.lights[2].position[2] = 1.2F;
+  studio.lights[2].reach = 3.4F;
+  studio.lights[2].colour[0] = 0.16F;
+  studio.lights[2].colour[1] = 0.19F;
+  studio.lights[2].colour[2] = 0.28F;
+  studio.lights[2].colour[3] = 1.0F;
+  for (std::size_t index = 0; index < meshes.size(); ++index) {
+    dao::render::DrawItem item = items[index];
+    item.mesh = &meshes[index];
+    item.transform = view_projection;
+    item.normals = normals;
+    item.lit = true;
+    item.palette = palette != nullptr && !palette->empty() ? palette->data() : nullptr;
+    item.palette_size = palette != nullptr ? static_cast<int>(palette->size()) : 0;
+    item.depth_test = true;
+    item.blend = dao::render::Blend::Opaque;
+    item.alpha_test = true;
+    item.world = Mat4{};
+    item.world_lit = true;
+    item.lighting = studio;
+    item.lightmap = nullptr;
+    item.glow[0] = item.glow[1] = item.glow[2] = item.glow[3] = 0.0F;
+    backend.draw(item);
+  }
+  auto surface = backend.resolve();
+  if (surface.width != width || surface.height != height) {
+    return false;
+  }
+  out_rgba = std::move(surface.rgba);
+  return true;
+}
+
 }  // namespace dao::viewer

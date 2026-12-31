@@ -55,7 +55,9 @@ hound and guards are bound automatically.
   chain, followers with formation nav-path following, and party-member
   switching (`F1`-`F4`, `PageUp`/`PageDown`).
 - In-game UI: pause menu with save/load/exit, save-select screen, journal
-  (quest log, codex, conversation history, Content tab), hover names and
+  (quest log, codex, conversation history, Content tab), inventory book
+  (Equipment paper-doll/gear and Party Inventory list, sort picker, 7 category
+  tabs), hover names and
   interactable highlights; the Highever kitchen larder scripts and combat
   equipment/attack/death animations, hostile AI chase, follower auto-attacks,
   the combat-ready drawn-weapon stance, hit reactions, `.evt` attack-impact
@@ -124,10 +126,11 @@ Or open any area directly:
 In `--interactive` walk mode: `WASD` moves, mouse looks/aims, `E` uses
 doors/props, `T` talks, `F` toggles fly/walk, `KP+`/`KP-` walk/jog, `F1`-`F4`
 select party members, `PageUp`/`PageDown` cycle them, left/right click
-attacks a hostile creature or interacts/talks, `J` opens the journal and `Esc`
-opens the pause menu. Clicking a party portrait ring also switches the
-controlled member; the top bar's Journal and Main Menu icons open those
-screens, and the minimap zoom button cycles the map window. `--controlled
+attacks a hostile creature or interacts/talks, `J` opens the journal, `I`
+opens the inventory and `Esc` opens the pause menu. Clicking a party portrait
+ring also switches the controlled member; the top bar's Inventory, Journal and
+Main Menu icons open those screens, and the minimap zoom button cycles the map
+window. `--controlled
 <tag|slot>`, `--party a,b,c`, `--party-slot tag=slot`, `--formation-side
 0|1`, `--formation-style walk|arrival|tight1|tight2|tight3` and `--attack
 <tag>` are useful for scripted/headless checks.
@@ -150,9 +153,10 @@ PYTHONPATH=src .venv/bin/python native/tools/bake_hud.py \
 ```
 
 Without the baked files the viewer falls back to the debug text HUD.
-Journal and Main Menu buttons are wired; Character Record, Spells & Talents,
-Skills, Inventory, Map, Tactics and Party show a short "not available yet"
-notice until those screens exist. Details: `docs/native/phase-109-main-hud.md`.
+Inventory, Journal and Main Menu buttons are wired; Character Record,
+Spells & Talents, Skills, Map, Tactics and Party show a short "not available
+yet" notice until those screens exist. Details:
+`docs/native/phase-109-main-hud.md`, `docs/native/phase-135-inventory-ui.md`.
 
 Render a cutscene frame from the authored `.cut` timeline (role slots use
 placeholder creature templates until campaign roster data is wired in):

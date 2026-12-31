@@ -1,0 +1,1150 @@
+#include "dao/ui/inventory_menu.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cctype>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <fstream>
+#include <map>
+#include <optional>
+#include <span>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+#include "dao/content/resource_manager.hpp"
+#include "dao/render/dds.hpp"
+#include "dao/ui/font_face.hpp"
+#include "dao/xml/xml.hpp"
+
+namespace dao::ui {
+
+namespace {
+
+// inventory.gfx 1024x768 stage geometry (facts from the shipped movie; see
+// native/tools/bake_inventory_menu.py for how the chrome was baked).
+constexpr int kStageWidth = 1024;
+constexpr int kStageHeight = 768;
+
+// Root depths used at frame 24 (fade-in settled).
+constexpr double kHeaderLeftCenterX = 280.0;   // EquipmentHeader 65,60 + 430x30.8 centred
+constexpr double kHeaderRightCenterX = 739.0;  // InventoryHeader 512,60 + 453x30.8 centred
+constexpr double kHeaderBaseline = 84.5;
+constexpr double kNameCenterX = 276.5;   // CharSelect 82,93 + Name_mc 32,9 (325x23.6)
+constexpr double kNameBaseline = 122.0;
+
+// Paper-doll panel interior (paperdoll_mc 733 at 143,138: black 270x459).
+constexpr double kPanelX = 143.0;
+constexpr double kPanelY = 138.0;
+constexpr double kPanelW = 270.0;
+constexpr double kPanelH = 459.0;
+
+// MiniStats (147 at 149,144): field boxes and stat colours.
+constexpr double kStatTextX = 177.5;
+constexpr std::array<double, 7> kStatBoxTop = {147.3, 172.3, 197.3, 484.0, 512.0, 539.0, 566.0};
+constexpr double kStatBaselineOffset = 12.5;
+
+// Equipment slots: Equipment (41,59) + inv_slots_all (10.6,159.4); each slot
+// sprite is 80x80 with its silhouette at +11,+11 (58x58).
+constexpr double kSlotLeftX = 53.55;
+constexpr double kSlotRightX = 421.55;
+constexpr std::array<std::array<double, 2>, kInventorySlotCount> kSlotOrigin = {{
+    {kSlotLeftX, 218.4},   // Weapon1
+    {kSlotLeftX, 292.4},   // Helm
+    {kSlotLeftX, 366.4},   // Gloves
+    {kSlotLeftX, 440.4},   // Armor
+    {kSlotLeftX, 514.4},   // Boots
+    {kSlotRightX, 144.4},  // Ammo
+    {kSlotRightX, 218.4},  // Weapon2
+    {kSlotRightX, 292.4},  // Belt
+    {kSlotRightX, 366.4},  // Amulet
+    {kSlotRightX, 440.4},  // Ring1
+    {kSlotRightX, 514.4},  // Ring2
+}};
+constexpr double kSlotIconInset = 11.0;
+
+// CharSelect arrows: CharSelect 82,93 + (2,11)/(361,11); 35x30 sprites.
+constexpr double kArrowLeftX = 84.0;
+constexpr double kArrowRightX = 443.0;
+constexpr double kArrowY = 104.0;
+constexpr double kArrowW = 35.0;
+constexpr double kArrowH = 30.0;
+
+// Party Inventory geometry.
+constexpr double kMoneyTextX = 564.0;
+constexpr double kMoneyBaseline = 117.5;
+constexpr double kMoneyCoinX = 570.0;
+constexpr double kMoneyCoinY = 104.5;
+constexpr double kMoneyCoinSize = 15.0;
+
+// ItemSortPicker (763,98) scaled 0.9 by the root placement.
+constexpr double kSortX = 763.0;
+constexpr double kSortY = 98.0;
+constexpr double kSortScale = 0.9;
+constexpr double kSortW = 190.0 * kSortScale;
+constexpr double kSortH = 32.0 * kSortScale;
+// PickerStyle2_Text: button local (-3.1,0)+(12,5) TitleFont 14 gold.
+constexpr double kSortTextX = 763.0 + (12.0 - 3.1) * kSortScale;
+constexpr double kSortTextBaseline = 98.0 + (5.0 + 13.5) * kSortScale;
+
+// ItemCategories (554,133) icon0..6 local placements (frame 24) and baked
+// 80x80 canvas anchor (12,12).
+constexpr std::array<double, kInventoryTabCount> kTabLocalX = {27.0,   68.0,  109.0,
+                                                              150.0,  199.0, 240.45,
+                                                              275.0};
+constexpr double kTabLocalY = -9.0;
+constexpr double kNavAnchor = 12.0;
+constexpr double kTabCanvas = 80.0;
+constexpr double kTabHitW = 42.0;
+constexpr double kTabHitH = 56.0;
+
+// InventoryContents (534,172) -> ItemList (-14,0): entries are 360 px wide
+// and 40 px tall; the 36x36 ItemEntry icon frame starts at list (545,174)
+// (item icon 32x32 at +2,+4), name pen at +39, row divider at +39 y.
+constexpr double kListX = 545.0;
+constexpr double kListY = 172.0;
+constexpr double kListW = 385.0;
+constexpr double kListH = 442.0;
+constexpr double kRowHeight = 40.0;
+constexpr int kListVisibleRows = 11;
+constexpr double kRowFrameX = 0.0;  // relative to the row origin
+constexpr double kRowFrameY = 2.0;
+constexpr double kRowFrameSize = 36.0;
+constexpr double kRowIconX = 2.0;
+constexpr double kRowIconY = 4.0;
+constexpr double kRowIconSize = 32.0;
+constexpr double kRowNameX = 39.0;
+constexpr double kRowNameBaseline = 18.0;
+// PendingHighlight (sprite 135) is baked 70x70 with a 14 px anchor; the
+// template places it at (1.8,3.8) scaled 0.7714 (54x54 footprint).
+constexpr double kPendingHighlightX = 1.8 - 14.0 * 0.7714385986328125;
+constexpr double kPendingHighlightY = 3.8 - 14.0 * 0.7714385986328125;
+constexpr double kPendingHighlightSize = 70.0 * 0.7714385986328125;
+
+// ProgressBar (545,624.15): background shape 351x20; fill bitmap 348x9 at
+// (1.3,-1) inside Download_ProgressBar (2.3,4.05).
+constexpr double kCapacityX = 545.0 + 2.3;
+constexpr double kCapacityY = 624.15;
+constexpr double kCapacityBarW = 348.0;
+constexpr double kCapacityFillX = 2.3 + 1.3;
+constexpr double kCapacityFillY = 4.05 - 1.0;
+constexpr double kCapacityTextCenterX = 720.5;
+constexpr double kCapacityBaseline = 639.0;
+
+// Experience bar: root 816 at (43,607.5) -> 815 (0,-0.5) -> XPLabel (62.7,14.6)
+// right aligned TitleFont 14 (text 744), XPBar (110,21).
+constexpr double kXpLabelRightX = 145.35;
+constexpr double kXpLabelBaseline = 637.0;
+
+// Lock indicator (green keyhole square + double chevron) at the bottom-right
+// of the paper-doll panel; position measured from the reference screen.
+constexpr double kLockX = 370.0;
+constexpr double kLockY = 536.0;
+constexpr double kLockW = 30.0;
+constexpr double kLockH = 48.0;
+
+// Colours (ColorDefines from inventory.gfx EditText / embedded markup).
+constexpr std::uint8_t kInk[4] = {57, 38, 18, 255};
+constexpr std::uint8_t kHighlightInk[4] = {86, 75, 44, 255};
+constexpr std::uint8_t kGold[4] = {206, 184, 116, 255};
+constexpr std::uint8_t kWhite[4] = {255, 255, 255, 255};
+constexpr std::uint8_t kCapacityInk[4] = {240, 233, 230, 255};
+constexpr std::uint8_t kCapacityFill[4] = {190, 22, 20, 255};
+constexpr std::uint8_t kGreen[4] = {102, 255, 51, 255};
+
+std::string lower_ascii(std::string value) {
+  for (char& character : value) {
+    if (character >= 'A' && character <= 'Z') {
+      character = static_cast<char>(character - 'A' + 'a');
+    }
+  }
+  return value;
+}
+
+void blend_pixel(std::vector<std::uint8_t>& canvas, int width, int height, int x, int y,
+                 const std::uint8_t colour[4], double alpha) {
+  if (x < 0 || y < 0 || x >= width || y >= height || alpha <= 0.0) {
+    return;
+  }
+  alpha = std::min(1.0, alpha);
+  const std::size_t index = (static_cast<std::size_t>(y) * width + x) * 4;
+  auto* pixel = canvas.data() + index;
+  const double source_alpha = (colour[3] / 255.0) * alpha;
+  if (source_alpha <= 0.0) {
+    return;
+  }
+  if (source_alpha >= 1.0) {
+    pixel[0] = colour[0];
+    pixel[1] = colour[1];
+    pixel[2] = colour[2];
+    pixel[3] = 255;
+    return;
+  }
+  const double destination_alpha = pixel[3] / 255.0;
+  if (destination_alpha <= 0.0) {
+    pixel[0] = colour[0];
+    pixel[1] = colour[1];
+    pixel[2] = colour[2];
+    pixel[3] = static_cast<std::uint8_t>(std::clamp(source_alpha * 255.0, 0.0, 255.0) + 0.5);
+    return;
+  }
+  const double inverse = 1.0 - source_alpha;
+  const double out_alpha = source_alpha + destination_alpha * inverse;
+  if (out_alpha <= 0.0) {
+    return;
+  }
+  for (int channel = 0; channel < 3; ++channel) {
+    const double value =
+        (colour[channel] * source_alpha + pixel[channel] * destination_alpha * inverse) /
+        out_alpha;
+    pixel[channel] = static_cast<std::uint8_t>(std::clamp(value, 0.0, 255.0) + 0.5);
+  }
+  pixel[3] = static_cast<std::uint8_t>(std::clamp(out_alpha * 255.0, 0.0, 255.0) + 0.5);
+}
+
+/// Bilinear blit of a straight-alpha RGBA image into the canvas at pixel rect
+/// (dst_x, dst_y, dst_w, dst_h), optionally clipped to clip rect in stage
+/// coordinates.
+void blit(std::vector<std::uint8_t>& canvas, int width, int height, int dst_x, int dst_y,
+          int dst_w, int dst_h, const std::uint8_t* source, int source_w, int source_h,
+          double opacity = 1.0) {
+  if (source == nullptr || source_w <= 0 || source_h <= 0 || dst_w <= 0 || dst_h <= 0 ||
+      opacity <= 0.0) {
+    return;
+  }
+  for (int y = 0; y < dst_h; ++y) {
+    const int target_y = dst_y + y;
+    if (target_y < 0 || target_y >= height) {
+      continue;
+    }
+    const double sy = (static_cast<double>(y) + 0.5) * source_h / dst_h - 0.5;
+    const int y0 = std::clamp(static_cast<int>(std::floor(sy)), 0, source_h - 1);
+    const int y1 = std::clamp(y0 + 1, 0, source_h - 1);
+    const double fy = std::clamp(sy - y0, 0.0, 1.0);
+    for (int x = 0; x < dst_w; ++x) {
+      const int target_x = dst_x + x;
+      if (target_x < 0 || target_x >= width) {
+        continue;
+      }
+      const double sx = (static_cast<double>(x) + 0.5) * source_w / dst_w - 0.5;
+      const int x0 = std::clamp(static_cast<int>(std::floor(sx)), 0, source_w - 1);
+      const int x1 = std::clamp(x0 + 1, 0, source_w - 1);
+      const double fx = std::clamp(sx - x0, 0.0, 1.0);
+      const auto sample = [&](int px, int py, int channel) -> double {
+        return source[(static_cast<std::size_t>(py) * source_w + px) * 4 + channel];
+      };
+      double top[4], bottom[4], channels[4];
+      for (int channel = 0; channel < 4; ++channel) {
+        top[channel] = sample(x0, y0, channel) * (1.0 - fx) + sample(x1, y0, channel) * fx;
+        bottom[channel] = sample(x0, y1, channel) * (1.0 - fx) + sample(x1, y1, channel) * fx;
+        channels[channel] = top[channel] * (1.0 - fy) + bottom[channel] * fy;
+      }
+      const double alpha = (channels[3] / 255.0) * opacity;
+      if (alpha <= 0.001) {
+        continue;
+      }
+      const std::uint8_t colour[4] = {
+          static_cast<std::uint8_t>(std::clamp(channels[0], 0.0, 255.0) + 0.5),
+          static_cast<std::uint8_t>(std::clamp(channels[1], 0.0, 255.0) + 0.5),
+          static_cast<std::uint8_t>(std::clamp(channels[2], 0.0, 255.0) + 0.5), 255};
+      blend_pixel(canvas, width, height, target_x, target_y, colour, alpha);
+    }
+  }
+}
+
+void blit_image(std::vector<std::uint8_t>& canvas, int width, int height, int dst_x, int dst_y,
+                int dst_w, int dst_h, const InventoryMenuImage& image, double opacity = 1.0) {
+  if (!image.valid()) {
+    return;
+  }
+  blit(canvas, width, height, dst_x, dst_y, dst_w, dst_h, image.rgba.data(), image.width,
+       image.height, opacity);
+}
+
+/// Bilinear blit restricted to an axis-aligned pixel clip rect (used for the
+/// paper-doll panel).
+void blit_clipped(std::vector<std::uint8_t>& canvas, int width, int height, int dst_x, int dst_y,
+                  int dst_w, int dst_h, const std::uint8_t* source, int source_w, int source_h,
+                  int clip_x, int clip_y, int clip_w, int clip_h) {
+  if (source == nullptr || source_w <= 0 || source_h <= 0 || dst_w <= 0 || dst_h <= 0) {
+    return;
+  }
+  for (int y = 0; y < dst_h; ++y) {
+    const int target_y = dst_y + y;
+    if (target_y < clip_y || target_y >= clip_y + clip_h || target_y < 0 || target_y >= height) {
+      continue;
+    }
+    const double sy = (static_cast<double>(y) + 0.5) * source_h / dst_h - 0.5;
+    const int y0 = std::clamp(static_cast<int>(std::floor(sy)), 0, source_h - 1);
+    const int y1 = std::clamp(y0 + 1, 0, source_h - 1);
+    const double fy = std::clamp(sy - y0, 0.0, 1.0);
+    for (int x = 0; x < dst_w; ++x) {
+      const int target_x = dst_x + x;
+      if (target_x < clip_x || target_x >= clip_x + clip_w || target_x < 0 || target_x >= width) {
+        continue;
+      }
+      const double sx = (static_cast<double>(x) + 0.5) * source_w / dst_w - 0.5;
+      const int x0 = std::clamp(static_cast<int>(std::floor(sx)), 0, source_w - 1);
+      const int x1 = std::clamp(x0 + 1, 0, source_w - 1);
+      const double fx = std::clamp(sx - x0, 0.0, 1.0);
+      const auto sample = [&](int px, int py, int channel) -> double {
+        return source[(static_cast<std::size_t>(py) * source_w + px) * 4 + channel];
+      };
+      double channels[4];
+      for (int channel = 0; channel < 4; ++channel) {
+        const double top =
+            sample(x0, y0, channel) * (1.0 - fx) + sample(x1, y0, channel) * fx;
+        const double bottom =
+            sample(x0, y1, channel) * (1.0 - fx) + sample(x1, y1, channel) * fx;
+        channels[channel] = top * (1.0 - fy) + bottom * fy;
+      }
+      const double alpha = channels[3] / 255.0;
+      if (alpha <= 0.001) {
+        continue;
+      }
+      const std::uint8_t colour[4] = {
+          static_cast<std::uint8_t>(std::clamp(channels[0], 0.0, 255.0) + 0.5),
+          static_cast<std::uint8_t>(std::clamp(channels[1], 0.0, 255.0) + 0.5),
+          static_cast<std::uint8_t>(std::clamp(channels[2], 0.0, 255.0) + 0.5), 255};
+      blend_pixel(canvas, width, height, target_x, target_y, colour, alpha);
+    }
+  }
+}
+
+void draw_text(std::vector<std::uint8_t>& canvas, int width, int height, const FontFace& face,
+               std::string_view text, int pen_x, int baseline, const std::uint8_t colour[4],
+               double opacity = 1.0) {
+  if (face.pixel_height() <= 0 || text.empty()) {
+    return;
+  }
+  const auto& atlas = face.atlas();
+  int pen = pen_x;
+  std::size_t index = 0;
+  while (index < text.size()) {
+    const auto& metric = face.glyph(next_utf8_codepoint(text, index));
+    for (int row = 0; row < metric.height; ++row) {
+      for (int column = 0; column < metric.width; ++column) {
+        const std::size_t atlas_index =
+            (static_cast<std::size_t>(metric.y + row) * atlas.width + metric.x + column) * 4;
+        if (atlas_index + 3 >= atlas.rgba.size()) {
+          continue;
+        }
+        const std::uint8_t coverage = atlas.rgba[atlas_index + 3];
+        if (coverage == 0) {
+          continue;
+        }
+        blend_pixel(canvas, width, height, pen + metric.bearing_x + column,
+                    baseline - metric.bearing_y + row, colour, (coverage / 255.0) * opacity);
+      }
+    }
+    pen += metric.advance;
+  }
+}
+
+InventoryMenuImage load_image_file(const std::filesystem::path& path) {
+  InventoryMenuImage image;
+  std::ifstream size_file(path.string() + ".size");
+  int width = 0;
+  int height = 0;
+  if (!(size_file >> width >> height) || width <= 0 || height <= 0) {
+    return image;
+  }
+  std::ifstream data_file(path.string() + ".rgba", std::ios::binary);
+  if (!data_file) {
+    return image;
+  }
+  const std::size_t expected =
+      static_cast<std::size_t>(width) * static_cast<std::size_t>(height) * 4;
+  std::vector<std::uint8_t> bytes(expected);
+  data_file.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(expected));
+  if (data_file.gcount() != static_cast<std::streamsize>(expected)) {
+    return image;
+  }
+  image.width = width;
+  image.height = height;
+  image.rgba = std::move(bytes);
+  return image;
+}
+
+std::unique_ptr<FontFace> load_ui_font(const dao::content::ResourceManager* manager,
+                                       const std::string& resource_name, int pixel_height,
+                                       bool serif_fallback) {
+  if (manager != nullptr) {
+    try {
+      const auto resolution = manager->resolve(resource_name);
+      if (!resolution.missing() && resolution.winner.has_value()) {
+        const auto bytes = manager->read_resolution(resolution);
+        if (!bytes.empty()) {
+          if (auto face = FontFace::load_bytes(bytes, pixel_height)) {
+            return face;
+          }
+        }
+      }
+    } catch (const std::exception&) {
+    }
+  }
+  if (serif_fallback) {
+    for (const char* candidate :
+         {"/usr/share/fonts/noto/NotoSerif-Regular.ttf", "/usr/share/fonts/TTF/DejaVuSerif.ttf",
+          "/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf",
+          "/usr/share/fonts/liberation/LiberationSerif-Regular.ttf"}) {
+      if (std::filesystem::exists(candidate)) {
+        if (auto face = FontFace::load(candidate, pixel_height)) {
+          return face;
+        }
+      }
+    }
+  }
+  return FontFace::load_default(pixel_height);
+}
+
+}  // namespace
+
+// ---------------------------------------------------------------------------
+// State
+
+void InventoryMenuState::clear() {
+  characters.clear();
+  character = 0;
+  items.clear();
+  money = 0;
+  capacity = 0;
+  capacity_max = 70;
+  tab = InventoryTab::All;
+  sort_mode = 0;
+  selected_item = -1;
+  list_scroll = 0;
+  hover_tab = -1;
+  hover_close = false;
+  hover_arrow = -1;
+  hover_row = -1;
+  hover_slot = -1;
+  hover_sort = 0;
+  hover_lock = false;
+}
+
+const InventoryCharacterView* InventoryMenuState::current_character() const {
+  if (character < 0 || character >= static_cast<int>(characters.size())) {
+    return nullptr;
+  }
+  return &characters[static_cast<std::size_t>(character)];
+}
+
+std::vector<int> InventoryMenuState::display_items() const {
+  std::vector<int> indices;
+  indices.reserve(items.size());
+  for (std::size_t index = 0; index < items.size(); ++index) {
+    const auto& item = items[index];
+    if (tab != InventoryTab::All && item.category != tab) {
+      continue;
+    }
+    indices.push_back(static_cast<int>(index));
+  }
+  const auto name_of = [this](int index) { return lower_ascii(items[static_cast<std::size_t>(index)].name); };
+  std::stable_sort(indices.begin(), indices.end(), [&](int left, int right) {
+    if (sort_mode == 1) {
+      return name_of(left) < name_of(right);
+    }
+    if (sort_mode == 2) {
+      const auto& l = items[static_cast<std::size_t>(left)];
+      const auto& r = items[static_cast<std::size_t>(right)];
+      if (l.order != r.order) {
+        return l.order > r.order;  // newest first
+      }
+      return name_of(left) < name_of(right);
+    }
+    // Sort by type: bucket then name (then acquisition order as tie-break).
+    const auto& l = items[static_cast<std::size_t>(left)];
+    const auto& r = items[static_cast<std::size_t>(right)];
+    if (l.category != r.category) {
+      return static_cast<int>(l.category) < static_cast<int>(r.category);
+    }
+    if (name_of(left) != name_of(right)) {
+      return name_of(left) < name_of(right);
+    }
+    return l.order < r.order;
+  });
+  return indices;
+}
+
+std::size_t InventoryMenuState::selected_row() const {
+  if (selected_item < 0) {
+    return kNoInventoryRow;
+  }
+  const auto display = display_items();
+  for (std::size_t row = 0; row < display.size(); ++row) {
+    if (display[row] == selected_item) {
+      return row;
+    }
+  }
+  return kNoInventoryRow;
+}
+
+void InventoryMenuState::select_item(int item_index) {
+  selected_item = item_index;
+}
+
+void InventoryMenuState::set_tab(InventoryTab value) {
+  if (tab != value) {
+    list_scroll = 0;
+    hover_row = -1;
+  }
+  tab = value;
+}
+
+void InventoryMenuState::cycle_sort() {
+  sort_mode = (sort_mode + 1) % kInventorySortModeCount;
+  list_scroll = 0;
+  hover_row = -1;
+}
+
+int InventoryMenuState::visible_rows() const { return kListVisibleRows; }
+
+// ---------------------------------------------------------------------------
+// Art
+
+void InventoryMenuArt::load(const std::filesystem::path& directory) {
+  base = load_image_file(directory / "inventory_base");
+  close_normal = load_image_file(directory / "inventory_close_normal");
+  close_hover = load_image_file(directory / "inventory_close_hover");
+  sort_normal = load_image_file(directory / "inventory_sort_normal");
+  sort_hover = load_image_file(directory / "inventory_sort_hover");
+  sort_down = load_image_file(directory / "inventory_sort_down");
+  for (std::size_t tab = 0; tab < kInventoryTabCount; ++tab) {
+    const std::string prefix = "inventory_nav_" + std::to_string(tab);
+    nav_normal[tab] = load_image_file(directory / (prefix + "_normal"));
+    nav_hover[tab] = load_image_file(directory / (prefix + "_hover"));
+    nav_selected[tab] = load_image_file(directory / (prefix + "_selected"));
+  }
+  const std::array<const char*, 2> sides = {"left", "right"};
+  const std::array<const char*, 3> states = {"normal", "hover", "down"};
+  for (std::size_t side = 0; side < 2; ++side) {
+    for (std::size_t state = 0; state < 3; ++state) {
+      const std::string name = std::string("inventory_arrow_") + sides[side] + "_" + states[state];
+      arrow[side][state] = load_image_file(directory / name);
+    }
+  }
+  slot_highlight = load_image_file(directory / "inventory_slot_highlight");
+  entry_highlight = load_image_file(directory / "inventory_entry_highlight");
+  icon_frame = load_image_file(directory / "inventory_icon_frame");
+  slot_bg = load_image_file(directory / "inventory_slot_bg");
+  lock_icon = load_image_file(directory / "inventory_lock_icon");
+}
+
+// ---------------------------------------------------------------------------
+// Renderer
+
+struct InventoryMenuRenderer::Impl {
+  InventoryMenuArt art;
+  std::unique_ptr<FontFace> title24;
+  std::unique_ptr<FontFace> title18;
+  std::unique_ptr<FontFace> title14;
+  std::unique_ptr<FontFace> title12;
+  std::unique_ptr<FontFace> body14;
+  std::unique_ptr<FontFace> body12;
+  std::unique_ptr<FontFace> body11;
+  const dao::content::ResourceManager* manager = nullptr;
+  double font_scale = 1.0;
+  bool art_ready = false;
+
+  // Item icon atlas index (atl_*_dat.xml -> page crop regions).
+  struct IconRegion {
+    std::string page;
+    double ox = 0.0;
+    double oy = 0.0;
+    double sx = 0.0;
+    double sy = 0.0;
+  };
+  bool regions_loaded = false;
+  std::map<std::string, IconRegion> regions;
+  struct PageImage {
+    std::vector<std::uint8_t> rgba;
+    int width = 0;
+    int height = 0;
+  };
+  std::map<std::string, PageImage> pages;
+  mutable std::map<std::string, InventoryMenuImage> icon_cache;
+
+  void ensure_font_scale(double scale) {
+    if (!(scale > 0.0)) {
+      scale = 1.0;
+    }
+    if (std::abs(scale - font_scale) < 0.001) {
+      return;
+    }
+    font_scale = scale;
+    const auto pixels = [scale](int base) {
+      return std::max(8, static_cast<int>(std::lround(base * scale)));
+    };
+    title24 = load_ui_font(manager, "nogard.ttf", pixels(24), true);
+    title18 = load_ui_font(manager, "nogard.ttf", pixels(18), true);
+    title14 = load_ui_font(manager, "nogard.ttf", pixels(14), true);
+    title12 = load_ui_font(manager, "nogard.ttf", pixels(12), true);
+    body14 = load_ui_font(manager, "nogard_text.ttf", pixels(14), false);
+    body12 = load_ui_font(manager, "nogard_text.ttf", pixels(12), false);
+    body11 = load_ui_font(manager, "nogard_text.ttf", pixels(11), false);
+  }
+
+  void ensure_regions() {
+    if (regions_loaded || manager == nullptr) {
+      return;
+    }
+    regions_loaded = true;
+    std::vector<std::string> xml_names;
+    try {
+      xml_names = manager->list_extension(".xml");
+    } catch (const std::exception&) {
+      return;
+    }
+    for (const auto& name : xml_names) {
+      if (lower_ascii(name).rfind("atl_", 0) != 0) {
+        continue;
+      }
+      try {
+        const auto resolution = manager->resolve(name);
+        if (resolution.missing() || !resolution.winner.has_value()) {
+          continue;
+        }
+        const auto bytes = manager->read_resolution(resolution);
+        if (bytes.empty()) {
+          continue;
+        }
+        const auto root = dao::xml::parse(bytes);
+        for (const auto& atlas : root.children) {
+          if (atlas.name != "AtlasTexture") {
+            continue;
+          }
+          const std::string* page = atlas.attribute("Name");
+          if (page == nullptr || page->empty()) {
+            continue;
+          }
+          for (const auto& source : atlas.children) {
+            if (source.name != "SourceTexture") {
+              continue;
+            }
+            const std::string* source_name = source.attribute("Name");
+            const std::string* offset = source.attribute("OffsetAndScale");
+            if (source_name == nullptr || offset == nullptr) {
+              continue;
+            }
+            double values[4] = {0.0, 0.0, 0.0, 0.0};
+            if (std::sscanf(offset->c_str(), "%lf %lf %lf %lf", &values[0], &values[1], &values[2],
+                            &values[3]) != 4) {
+              continue;
+            }
+            if (!(values[2] > 0.0) || !(values[3] > 0.0)) {
+              continue;
+            }
+            IconRegion region;
+            region.page = *page;
+            region.ox = values[0];
+            region.oy = values[1];
+            region.sx = values[2];
+            region.sy = values[3];
+            regions.emplace(lower_ascii(*source_name), std::move(region));
+          }
+        }
+      } catch (const std::exception&) {
+        // Skip unreadable atlas documents; the icon simply falls back to the
+        // loose resource lookup.
+      }
+    }
+  }
+
+  const PageImage* page_image(const std::string& page) {
+    const std::string key = lower_ascii(page);
+    if (const auto found = pages.find(key); found != pages.end()) {
+      return found->second.width > 0 ? &found->second : nullptr;
+    }
+    PageImage decoded;
+    if (manager != nullptr) {
+      try {
+        const auto resolution = manager->resolve(page);
+        if (!resolution.missing() && resolution.winner.has_value()) {
+          const auto bytes = manager->read_resolution(resolution);
+          if (!bytes.empty()) {
+            const auto dds = dao::render::parse_dds(bytes, page);
+            decoded.width = static_cast<int>(dds.header.width);
+            decoded.height = static_cast<int>(dds.header.height);
+            decoded.rgba = dao::render::decode_rgba8(dds);
+          }
+        }
+      } catch (const std::exception&) {
+        decoded = PageImage{};
+      }
+    }
+    const auto [it, inserted] = pages.emplace(key, std::move(decoded));
+    return it->second.width > 0 ? &it->second : nullptr;
+  }
+
+};
+
+InventoryMenuRenderer::InventoryMenuRenderer(const std::filesystem::path& art_directory,
+                                             const dao::content::ResourceManager* manager)
+    : impl_(std::make_unique<Impl>()) {
+  impl_->manager = manager;
+  impl_->art.load(art_directory);
+  impl_->art_ready = impl_->art.base.valid();
+  impl_->title24 = load_ui_font(manager, "nogard.ttf", 24, true);
+  impl_->title18 = load_ui_font(manager, "nogard.ttf", 18, true);
+  impl_->title14 = load_ui_font(manager, "nogard.ttf", 14, true);
+  impl_->title12 = load_ui_font(manager, "nogard.ttf", 12, true);
+  impl_->body14 = load_ui_font(manager, "nogard_text.ttf", 14, false);
+  impl_->body12 = load_ui_font(manager, "nogard_text.ttf", 12, false);
+  impl_->body11 = load_ui_font(manager, "nogard_text.ttf", 11, false);
+  impl_->ensure_regions();
+}
+
+InventoryMenuRenderer::~InventoryMenuRenderer() = default;
+InventoryMenuRenderer::InventoryMenuRenderer(InventoryMenuRenderer&&) noexcept = default;
+InventoryMenuRenderer& InventoryMenuRenderer::operator=(InventoryMenuRenderer&&) noexcept =
+    default;
+
+bool InventoryMenuRenderer::ready() const { return impl_ != nullptr && impl_->art_ready; }
+
+namespace {
+
+const InventoryMenuImage& pick_image(const InventoryMenuImage& first,
+                                     const InventoryMenuImage& second) {
+  return first.valid() ? first : second;
+}
+
+}  // namespace
+
+const InventoryMenuImage* InventoryMenuRenderer::item_icon(const std::string& name) const {
+  if (impl_ == nullptr || name.empty() || impl_->manager == nullptr) {
+    return nullptr;
+  }
+  const std::string key = lower_ascii(name);
+  if (const auto found = impl_->icon_cache.find(key); found != impl_->icon_cache.end()) {
+    return found->second.valid() ? &found->second : nullptr;
+  }
+  // Build the atlas index lazily (item icons are resolved by name from UTI
+  // ``Icon`` fields like "ico_longsword.dds" -> atl_shared_dxt5_dat.xml).
+  InventoryMenuImage image;
+  Impl& impl = *impl_;
+  impl.ensure_regions();
+  const auto region = impl.regions.find(key);
+  if (region != impl.regions.end()) {
+    const auto* page = impl.page_image(region->second.page);
+    if (page != nullptr) {
+      const int x0 = std::max(0, static_cast<int>(region->second.ox * page->width));
+      const int y0 = std::max(0, static_cast<int>(region->second.oy * page->height));
+      const int crop_w =
+          std::min(page->width - x0, static_cast<int>(region->second.sx * page->width));
+      const int crop_h =
+          std::min(page->height - y0, static_cast<int>(region->second.sy * page->height));
+      if (crop_w > 0 && crop_h > 0) {
+        image.width = crop_w;
+        image.height = crop_h;
+        image.rgba.resize(static_cast<std::size_t>(crop_w) * crop_h * 4);
+        for (int row = 0; row < crop_h; ++row) {
+          const auto* src =
+              page->rgba.data() +
+              (static_cast<std::size_t>(y0 + row) * page->width + x0) * 4;
+          std::memcpy(image.rgba.data() + static_cast<std::size_t>(row) * crop_w * 4, src,
+                      static_cast<std::size_t>(crop_w) * 4);
+        }
+      }
+    }
+  }
+  auto [it, inserted] = impl.icon_cache.emplace(key, std::move(image));
+  return it->second.valid() ? &it->second : nullptr;
+}
+
+void InventoryMenuRenderer::render(
+    std::vector<std::uint8_t>& canvas, int width, int height, const InventoryMenuState& state,
+    const std::function<std::string(std::uint32_t, std::string_view)>& localize) const {
+  if (impl_ == nullptr || canvas.size() < static_cast<std::size_t>(width) * height * 4) {
+    return;
+  }
+  const double scale = std::min(width / 1920.0, height / 1080.0);
+  impl_->ensure_font_scale(scale);
+  const int origin_x = static_cast<int>(std::lround((width - kStageWidth * scale) / 2.0));
+  const int origin_y = static_cast<int>(std::lround((height - kStageHeight * scale) / 2.0));
+  const auto px = [&](double value) {
+    return origin_x + static_cast<int>(std::lround(value * scale));
+  };
+  const auto py = [&](double value) {
+    return origin_y + static_cast<int>(std::lround(value * scale));
+  };
+  const auto ps = [&](double value) {
+    return std::max(1, static_cast<int>(std::lround(value * scale)));
+  };
+  const auto localize_text = [&](std::uint32_t strref, std::string_view fallback) {
+    if (localize) {
+      std::string text = localize(strref, fallback);
+      if (!text.empty()) {
+        return text;
+      }
+    }
+    return std::string(fallback);
+  };
+  const auto center_text = [&](const FontFace& face, const std::string& text, double center_x,
+                               double baseline, const std::uint8_t colour[4]) {
+    const int text_width = face.text_width(text);
+    const int pen = px(center_x) - text_width / 2;
+    draw_text(canvas, width, height, face, text, pen,
+              py(baseline) - face.line_height() / 2 + face.ascent() / 2 + face.ascent() / 8,
+              colour);
+  };
+  const auto baseline_text = [&](const FontFace& face, const std::string& text, double x,
+                                 double baseline, const std::uint8_t colour[4]) {
+    draw_text(canvas, width, height, face, text, px(x),
+              py(baseline) - face.line_height() / 2 + face.ascent() / 2 + face.ascent() / 8,
+              colour);
+  };
+  const auto right_text = [&](const FontFace& face, const std::string& text, double right_x,
+                              double baseline, const std::uint8_t colour[4]) {
+    const int text_width = face.text_width(text);
+    draw_text(canvas, width, height, face, text, px(right_x) - text_width,
+              py(baseline) - face.line_height() / 2 + face.ascent() / 2 + face.ascent() / 8,
+              colour);
+  };
+  const auto& art = impl_->art;
+
+  // Dim the live scene and HUD behind the book like the original screen. The
+  // bookback BlackBack layer is dropped at bake time so the canvas stays
+  // transparent outside the open book; the scrim (measured HUD brightness
+  // ratio ~0.53) darkens everything behind.
+  std::fill(canvas.begin(), canvas.end(), std::uint8_t{0});
+  for (std::size_t index = 3; index < canvas.size(); index += 4) {
+    canvas[index] = 120;
+  }
+
+  blit_image(canvas, width, height, px(0.0), py(0.0), ps(kStageWidth), ps(kStageHeight),
+             art.base, 1.0);
+
+  // ---- Left page: Equipment ----
+  if (impl_->title24) {
+    center_text(*impl_->title24, localize_text(0, "Equipment"), kHeaderLeftCenterX,
+                kHeaderBaseline, kInk);
+    center_text(*impl_->title24, localize_text(0, "Party Inventory"), kHeaderRightCenterX,
+                kHeaderBaseline, kInk);
+  }
+
+  const InventoryCharacterView* character = state.current_character();
+  if (character != nullptr) {
+    // Character name and selector arrows.
+    if (impl_->title18) {
+      center_text(*impl_->title18, character->name, kNameCenterX, kNameBaseline, kInk);
+    }
+    for (int side = 0; side < 2; ++side) {
+      const int state_index = state.hover_arrow == side ? 1 : 0;
+      const auto& arrow = pick_image(art.arrow[side][state_index], art.arrow[side][0]);
+      blit_image(canvas, width, height,
+                 px(side == 0 ? kArrowLeftX : kArrowRightX), py(kArrowY), ps(kArrowW),
+                 ps(kArrowH), arrow, 1.0);
+    }
+
+    // Paper-doll render inside the black panel, then the stat readouts on top.
+    if (character->paperdoll.valid()) {
+      blit_clipped(canvas, width, height, px(kPanelX), py(kPanelY), ps(kPanelW), ps(kPanelH),
+                   character->paperdoll.rgba.data(), character->paperdoll.width,
+                   character->paperdoll.height, px(kPanelX), py(kPanelY), ps(kPanelW),
+                   ps(kPanelH));
+    }
+    if (impl_->body12) {
+      const auto& face = *impl_->body12;
+      const std::string health =
+          std::to_string(character->health) + " / " + std::to_string(character->max_health);
+      const std::string resource =
+          std::to_string(character->resource) + " / " + std::to_string(character->max_resource);
+      char fatigue_text[32];
+      if (character->fatigue > 0.0) {
+        std::snprintf(fatigue_text, sizeof(fatigue_text), "-%.1f%%", character->fatigue);
+      } else if (character->fatigue < 0.0) {
+        std::snprintf(fatigue_text, sizeof(fatigue_text), "%.1f%%", -character->fatigue);
+      } else {
+        std::snprintf(fatigue_text, sizeof(fatigue_text), "0.0%%");
+      }
+      baseline_text(face, health, kStatTextX, kStatBoxTop[0] + kStatBaselineOffset, kWhite);
+      baseline_text(face, resource, kStatTextX, kStatBoxTop[1] + kStatBaselineOffset, kWhite);
+      baseline_text(face, fatigue_text, kStatTextX, kStatBoxTop[2] + kStatBaselineOffset,
+                    kWhite);
+      char number[32];
+      std::snprintf(number, sizeof(number), "%.0f", character->armor);
+      baseline_text(face, number, kStatTextX, kStatBoxTop[3] + kStatBaselineOffset,
+                    character->armor_green ? kGreen : kWhite);
+      std::snprintf(number, sizeof(number), "%.0f", character->defense);
+      baseline_text(face, number, kStatTextX, kStatBoxTop[4] + kStatBaselineOffset,
+                    character->defense_green ? kGreen : kWhite);
+      std::snprintf(number, sizeof(number), "%.0f", character->attack);
+      baseline_text(face, number, kStatTextX, kStatBoxTop[5] + kStatBaselineOffset,
+                    character->attack_green ? kGreen : kWhite);
+      std::snprintf(number, sizeof(number), "%.1f", character->damage);
+      baseline_text(face, number, kStatTextX, kStatBoxTop[6] + kStatBaselineOffset,
+                    character->damage_green ? kGreen : kWhite);
+    }
+
+    // Equipped item icons over the slot backgrounds (which replace the baked
+    // empty-slot silhouette), highlight ring on hover.
+    for (std::size_t slot = 0; slot < kInventorySlotCount; ++slot) {
+      const double slot_x = kSlotOrigin[slot][0];
+      const double slot_y = kSlotOrigin[slot][1];
+      const auto& icon_name = character->slot_icons[slot];
+      if (!icon_name.empty()) {
+        if (art.slot_bg.valid()) {
+          // Replace the baked empty-slot silhouette with bare slot chrome so
+          // the item art sits on the plain recessed background.
+          blit_image(canvas, width, height, px(slot_x), py(slot_y), ps(art.slot_bg.width),
+                     ps(art.slot_bg.height), art.slot_bg, 1.0);
+        }
+        if (const auto* icon = item_icon(icon_name); icon != nullptr) {
+          // Item art fills the 58x58 Empty_mc box at slot +(11,11).
+          blit_image(canvas, width, height, px(slot_x + kSlotIconInset),
+                     py(slot_y + kSlotIconInset), ps(58.0), ps(58.0), *icon, 1.0);
+        }
+      }
+      if (state.hover_slot == static_cast<int>(slot) && art.slot_highlight.valid()) {
+        blit_image(canvas, width, height, px(slot_x - 6.0), py(slot_y - 6.0),
+                   ps(art.slot_highlight.width), ps(art.slot_highlight.height),
+                   art.slot_highlight, 1.0);
+      }
+    }
+  }
+
+  // XP label (the baked chrome omits the EditText layer) and lock icon.
+  if (impl_->title14) {
+    right_text(*impl_->title14, "XP", kXpLabelRightX, kXpLabelBaseline, kGold);
+  }
+  if (art.lock_icon.valid()) {
+    blit_image(canvas, width, height, px(kLockX), py(kLockY), ps(kLockW), ps(kLockH),
+               art.lock_icon, state.hover_lock ? 1.0 : 0.9);
+  }
+
+  // ---- Right page: Party Inventory ----
+  if (const auto& close = state.hover_close ? art.close_hover : art.close_normal;
+      close.valid()) {
+    blit_image(canvas, width, height, px(897.45), py(60.5), ps(close.width), ps(close.height),
+               close, 1.0);
+  }
+
+  // Money: baked pouch icon + amount text + coin icon.
+  if (impl_->body14) {
+    baseline_text(*impl_->body14, std::to_string(state.money), kMoneyTextX, kMoneyBaseline,
+                  kGold);
+  }
+  if (const auto* coin = item_icon("ico_copper.dds"); coin != nullptr) {
+    blit_image(canvas, width, height, px(kMoneyCoinX), py(kMoneyCoinY), ps(kMoneyCoinSize),
+               ps(kMoneyCoinSize), *coin, 1.0);
+  }
+
+  // Sort dropdown: button art + current sort label (TitleFont 14 gold).
+  {
+    const auto& button = state.hover_sort == 2   ? pick_image(art.sort_down, art.sort_normal)
+                         : state.hover_sort == 1 ? pick_image(art.sort_hover, art.sort_normal)
+                                                 : art.sort_normal;
+    blit_image(canvas, width, height, px(kSortX), py(kSortY), ps(kSortW), ps(kSortH), button,
+               1.0);
+    if (impl_->title14) {
+      static const char* kSortFalls[kInventorySortModeCount] = {"Sort by type", "Sort by Name",
+                                                                "Sort by newest"};
+      const int mode = std::clamp(state.sort_mode, 0, kInventorySortModeCount - 1);
+      baseline_text(*impl_->title14, localize_text(0, kSortFalls[mode]), kSortTextX,
+                    kSortTextBaseline, kGold);
+    }
+  }
+
+  // Category tab icons.
+  for (std::size_t tab = 0; tab < kInventoryTabCount; ++tab) {
+    const auto& image = (static_cast<int>(tab) == static_cast<int>(state.tab))
+                            ? art.nav_selected[tab]
+                            : pick_image(state.hover_tab == static_cast<int>(tab) ? art.nav_hover[tab]
+                                                                                  : art.nav_normal[tab],
+                                         art.nav_normal[tab]);
+    const double canvas_x = 554.0 + kTabLocalX[tab] - kNavAnchor;
+    const double canvas_y = 133.0 + kTabLocalY - kNavAnchor;
+    blit_image(canvas, width, height, px(canvas_x), py(canvas_y), ps(kTabCanvas), ps(kTabCanvas),
+               image, 1.0);
+  }
+
+  // Inventory rows.
+  const auto display = state.display_items();
+  const std::size_t selected_row = state.selected_row();
+  const int scroll =
+      std::clamp(state.list_scroll, 0, std::max(0, static_cast<int>(display.size()) - kListVisibleRows));
+  for (int row = 0; row < kListVisibleRows; ++row) {
+    const int index_pos = scroll + row;
+    if (index_pos < 0 || index_pos >= static_cast<int>(display.size())) {
+      break;
+    }
+    const int item_index = display[static_cast<std::size_t>(index_pos)];
+    const auto& item = state.items[static_cast<std::size_t>(item_index)];
+    const double row_x = kListX;
+    const double row_y = kListY + static_cast<double>(row) * kRowHeight;
+    const bool selected = static_cast<std::size_t>(index_pos) == selected_row;
+    const bool hovered = state.hover_row == row;
+    const bool highlighted = hovered || selected;
+
+    // Hover/selected square gold frame (ItemEntry roll state PendingHighlight,
+    // PendingHighlight placed (1.8,3.8) scale 0.7714 around the icon).
+    if (highlighted && art.entry_highlight.valid()) {
+      blit_image(canvas, width, height, px(row_x + kPendingHighlightX),
+                 py(row_y + kPendingHighlightY), ps(kPendingHighlightSize),
+                 ps(kPendingHighlightSize), art.entry_highlight, 1.0);
+    }
+
+    // 36x36 beveled icon frame (inventory_I4E) behind the 32x32 item icon.
+    if (art.icon_frame.valid()) {
+      blit_image(canvas, width, height, px(row_x + kRowFrameX), py(row_y + kRowFrameY),
+                 ps(kRowFrameSize), ps(kRowFrameSize), art.icon_frame, 1.0);
+    }
+    // Item icon (32x32 at row +(2,4)).
+    if (const auto* icon = item_icon(item.icon); icon != nullptr) {
+      blit_image(canvas, width, height, px(row_x + kRowIconX), py(row_y + kRowIconY),
+                 ps(kRowIconSize), ps(kRowIconSize), *icon, 1.0);
+    }
+    // Stack count "xN" at the icon's lower-right corner.
+    if (item.stack > 1 && impl_->body11) {
+      const std::string stack_text = "x" + std::to_string(item.stack);
+      const int text_w = impl_->body11->text_width(stack_text);
+      draw_text(canvas, width, height, *impl_->body11, stack_text,
+                px(row_x + kRowIconX + kRowIconSize - 1.0) - text_w,
+                py(row_y + kRowIconY + kRowIconSize + 1.5), kWhite);
+    }
+    // Item name.
+    if (impl_->title14) {
+      baseline_text(*impl_->title14, item.name, row_x + kRowNameX, row_y + kRowNameBaseline,
+                    highlighted ? kHighlightInk : kInk);
+    }
+    // Divider between rows (not after the last visible item).
+    if (index_pos + 1 < static_cast<int>(display.size()) && row + 1 < kListVisibleRows) {
+      const std::uint8_t divider[4] = {110, 76, 46, 255};
+      const int line_y = py(row_y + kRowHeight - 1.0);
+      if (line_y >= 0 && line_y < height) {
+        const int x0 = px(row_x + 1.0);
+        const int x1 = px(row_x + 338.0);
+        for (int x = x0; x < x1; ++x) {
+          const double edge = std::min(1.0, std::min(x - x0, x1 - 1 - x) / 24.0);
+          blend_pixel(canvas, width, height, x, line_y, divider, 0.72 * edge);
+        }
+      }
+    }
+  }
+
+  // Capacity bar text (the bar art itself is baked) and fill marker.
+  if (impl_->title12) {
+    const std::string capacity_text =
+        std::to_string(state.capacity) + " / " + std::to_string(state.capacity_max);
+    center_text(*impl_->title12, capacity_text, kCapacityTextCenterX, kCapacityBaseline,
+                kCapacityInk);
+  }
+  if (state.capacity_max > 0 && state.capacity > 0) {
+    const double ratio = std::clamp(static_cast<double>(state.capacity) /
+                                        static_cast<double>(state.capacity_max),
+                                    0.0, 1.0);
+    const int fill_w = static_cast<int>(std::lround(kCapacityBarW * ratio * scale));
+    for (int row = 0; row < ps(9.0); ++row) {
+      for (int x = 0; x < fill_w; ++x) {
+        blend_pixel(canvas, width, height, px(kCapacityX + kCapacityFillX) + x,
+                    py(kCapacityY + kCapacityFillY) + row, kCapacityFill, 0.95);
+      }
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Hit tests (stage coordinates)
+
+bool InventoryMenuRenderer::close_at(double sx, double sy) const {
+  return sx >= 895.0 && sx < 927.0 && sy >= 60.0 && sy < 86.0;
+}
+
+int InventoryMenuRenderer::tab_at(double sx, double sy) const {
+  // Category icons sit at stage y ~140..172 (ItemCategories 554,133 + local
+  // -9, 80px canvas anchor 12) — keep the hit band below the sort picker.
+  if (sy < 128.0 || sy >= 176.0) {
+    return -1;
+  }
+  for (std::size_t tab = 0; tab < kInventoryTabCount; ++tab) {
+    const double x0 = 554.0 + kTabLocalX[tab] - 2.0;
+    if (sx >= x0 && sx < x0 + kTabHitW) {
+      return static_cast<int>(tab);
+    }
+  }
+  return -1;
+}
+
+int InventoryMenuRenderer::arrow_at(double sx, double sy) const {
+  if (sy < kArrowY || sy >= kArrowY + kArrowH) {
+    return -1;
+  }
+  if (sx >= kArrowLeftX && sx < kArrowLeftX + kArrowW) {
+    return 0;
+  }
+  if (sx >= kArrowRightX && sx < kArrowRightX + kArrowW) {
+    return 1;
+  }
+  return -1;
+}
+
+int InventoryMenuRenderer::sort_at(double sx, double sy) const {
+  if (sx >= kSortX && sx < kSortX + kSortW && sy >= kSortY && sy < kSortY + kSortH) {
+    return 1;
+  }
+  return -1;
+}
+
+int InventoryMenuRenderer::row_at(const InventoryMenuState& state, double sx, double sy) const {
+  if (sx < kListX || sx >= kListX + 360.0 || sy < kListY || sy >= kListY + kListH) {
+    return -1;
+  }
+  const int row = static_cast<int>((sy - kListY) / kRowHeight);
+  if (row < 0 || row >= kListVisibleRows) {
+    return -1;
+  }
+  const auto display = state.display_items();
+  const int index_pos = state.list_scroll + row;
+  if (index_pos < 0 || index_pos >= static_cast<int>(display.size())) {
+    return -1;
+  }
+  return row;
+}
+
+int InventoryMenuRenderer::slot_at(double sx, double sy) const {
+  for (std::size_t slot = 0; slot < kInventorySlotCount; ++slot) {
+    const double x0 = kSlotOrigin[slot][0];
+    const double y0 = kSlotOrigin[slot][1];
+    if (sx >= x0 && sx < x0 + 74.0 && sy >= y0 && sy < y0 + 74.0) {
+      return static_cast<int>(slot);
+    }
+  }
+  return -1;
+}
+
+bool InventoryMenuRenderer::lock_at(double sx, double sy) const {
+  return sx >= kLockX && sx < kLockX + kLockW && sy >= kLockY && sy < kLockY + kLockH;
+}
+
+void InventoryMenuRenderer::ensure_selection_visible(InventoryMenuState& state) const {
+  const auto display = state.display_items();
+  const int total = static_cast<int>(display.size());
+  const int max_scroll = std::max(0, total - kListVisibleRows);
+  state.list_scroll = std::clamp(state.list_scroll, 0, max_scroll);
+  const std::size_t row = state.selected_row();
+  if (row == kNoInventoryRow) {
+    return;
+  }
+  const int index = static_cast<int>(row);
+  if (index < state.list_scroll) {
+    state.list_scroll = index;
+  } else if (index >= state.list_scroll + kListVisibleRows) {
+    state.list_scroll = index - kListVisibleRows + 1;
+  }
+  state.list_scroll = std::clamp(state.list_scroll, 0, max_scroll);
+}
+
+void InventoryMenuRenderer::scroll_list(InventoryMenuState& state, int delta_rows) const {
+  const auto display = state.display_items();
+  const int max_scroll = std::max(0, static_cast<int>(display.size()) - kListVisibleRows);
+  state.list_scroll = std::clamp(state.list_scroll + delta_rows, 0, max_scroll);
+  state.hover_row = -1;
+}
+
+}  // namespace dao::ui

@@ -278,8 +278,9 @@ PYTHONPATH=src python3 native/tools/scan_dialog.py       "<root>"   # .dlg oracl
 PYTHONPATH=src python3 native/tools/scan_gfx.py          "<root>"   # .gfx inventory (Scaleform)
 PYTHONPATH=src python3 native/tools/render_gfx.py        "<root>" mainmenu.gfx menu.png   # first frame
 PYTHONPATH=src python3 native/tools/menu_shell.py        "<root>" start.png  # assembled start screen
-PYTHONPATH=src python3 native/tools/bake_menu.py        "<root>" native/build/menu/title  # title/pause/save/loading/journal art
+PYTHONPATH=src python3 native/tools/bake_menu.py        "<root>" native/build/menu/title  # title/pause/save/loading/journal/inventory art
 PYTHONPATH=src python3 native/tools/bake_journal_menu.py "<root>" native/build/menu  # journal.gfx UI art only
+PYTHONPATH=src python3 native/tools/bake_inventory_menu.py "<root>" native/build/menu  # inventory.gfx UI art only
 PYTHONPATH=src python3 native/tools/bake_hud.py          "<root>" native/build/menu  # main HUD portraits/navbar/minimap art
 PYTHONPATH=src python3 native/tools/check_gfx_shapes.py  "<root>"   # shape harness
 ```
@@ -292,6 +293,13 @@ tabs, rows, close, Make Active / Mark All as Read and the wheel scrolls the
 list or the description under the cursor. `bake_menu.py --mode start` bakes the
 journal assets alongside pause/save/loading (`native/tools/bake_journal_menu.py`
 also runs standalone); details in `docs/native/phase-72-journal-ui.md`.
+`I` (or the HUD Inventory button) opens the inventory book: Left/Right/A/D/Tab
+switch the seven category tabs, Up/Down/W/S move the item selection, PageUp/
+PageDown scroll, Enter cycles the sort picker, Esc/I or the red X closes;
+mouse hover/click covers tabs, rows, char-select arrows, sort picker, equipment
+slots, padlock and close. `bake_menu.py --mode start` also bakes
+`inventory_*.rgba` via `native/tools/bake_inventory_menu.py`; details in
+`docs/native/phase-135-inventory-ui.md`.
 The main in-game HUD (party portraits with health/resource arcs, nine-icon top
 menu bar, minimap built from the ARL navigation grid) uses art from
 `native/tools/bake_hud.py`; without those baked files the viewer falls back to

@@ -192,6 +192,9 @@ def main(argv: list[str] | None = None) -> int:
         import bake_journal_menu  # noqa: PLC0415 - in-game journal art
 
         bake_journal_menu.main([args.root, str(prefix.parent)])
+        import bake_inventory_menu  # noqa: PLC0415 - in-game inventory book art
+
+        bake_inventory_menu.main([args.root, str(prefix.parent)])
         import bake_options_menu  # noqa: PLC0415 - in-game options menu art
 
         bake_options_menu.main([args.root, str(prefix.parent)])

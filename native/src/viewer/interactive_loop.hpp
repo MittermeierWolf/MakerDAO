@@ -3,6 +3,7 @@
 // The context is the shell's local state bound by reference from run_area_view.
 #include "viewer/support.hpp"
 #include "viewer/journal_menu_ops.hpp"
+#include "viewer/inventory_menu_ops.hpp"
 #include "viewer/look_at.hpp"
 #include "viewer/ambient.hpp"
 #include "viewer/combat_anim.hpp"
@@ -787,7 +788,8 @@ void run_interactive_event_loop(Context& ctx) {
       // in the walk branch so headless screenshots can verify its layout.
       return true;
     }
-    if (ctx.game_menu.active() && ctx.game_menu.screen != dao::ui::GameMenuScreen::Saving) {
+    if (ctx.game_menu.active() && ctx.game_menu.screen != dao::ui::GameMenuScreen::Saving &&
+        ctx.game_menu.screen != dao::ui::GameMenuScreen::Inventory) {
       return false;
     }
     if (ctx.dialogue.active() || ctx.dialogue_cut_active || ctx.dialogue_camera_active) {
@@ -977,6 +979,41 @@ void run_interactive_event_loop(Context& ctx) {
     return hud.hover_portrait >= 0 || hud.hover_nav >= 0 || hud.hover_party_mode >= 0 ||
            hud.hover_minimap_button >= 0;
   };
+  // Builds the inventory screen model from the live character and opens the
+  // Inventory book screen (HUD Library button).  The paper-doll snapshot is
+  // rendered once here from the current idle pose.
+  const auto open_inventory = [&]() {
+    dao::viewer::InventoryMenuModelInput input;
+    input.manager = &ctx.manager;
+    input.texts = &ctx.load_texts();
+    input.player_template = ctx.player_template;
+    input.player_name = ctx.current_character_name.empty() ? std::string("Player")
+                                                           : ctx.current_character_name;
+    input.hero_class = ctx.hero_class;
+    input.money = 0;
+    input.health = static_cast<int>(std::lround(controlled_health));
+    input.max_health = std::max(1, static_cast<int>(std::lround(controlled_max_health)));
+    input.resource = 100;
+    input.max_resource = 100;
+    if (ctx.player_body.active) {
+      std::vector<std::uint8_t> paperdoll;
+      if (render_paperdoll(ctx.player_body.live, ctx.player_body.items,
+                           &ctx.player_body.palette, 540, 918, paperdoll)) {
+        input.paperdoll_rgba = std::move(paperdoll);
+        input.paperdoll_width = 540;
+        input.paperdoll_height = 918;
+      }
+    }
+    build_inventory_menu_state(ctx.inventory_menu_state, input);
+    ctx.inventory_menu_state.time_seconds = ctx.ui_time_seconds;
+    ctx.game_menu.open_inventory();
+    std::printf("inventory: opened character='%s' items=%zu\n",
+                ctx.inventory_menu_state.characters.empty()
+                    ? ""
+                    : ctx.inventory_menu_state.characters.front().name.c_str(),
+                ctx.inventory_menu_state.items.size());
+    std::fflush(stdout);
+  };
   const auto activate_hud_nav = [&](int index) {
     auto& hud = ctx.main_hud_state;
     const std::string label = index >= 0 && index < dao::ui::kHudNavCount
@@ -996,6 +1033,15 @@ void run_interactive_event_loop(Context& ctx) {
       ctx.ui_dirty = true;
       std::printf("hud: Journal opened\n");
       std::fflush(stdout);
+    } else if (index == dao::ui::kHudNavInventory) {
+      ctx.mouse_look = false;
+      SDL_SetRelativeMouseMode(SDL_FALSE);
+      ctx.forward = ctx.backward = ctx.strafe_left = ctx.strafe_right = false;
+      ctx.up = ctx.down = ctx.boost = ctx.turn_left = ctx.turn_right = ctx.tilt_up =
+          ctx.tilt_down = false;
+      open_inventory();
+      ctx.reset_menu_input();
+      ctx.ui_dirty = true;
     } else if (index == dao::ui::kHudNavEscape) {
       ctx.mouse_look = false;
       SDL_SetRelativeMouseMode(SDL_FALSE);
@@ -1725,6 +1771,11 @@ void run_interactive_event_loop(Context& ctx) {
                 ctx.ui_dirty = true;
               }
             } else if (event.type == SDL_MOUSEWHEEL &&
+                       ctx.game_menu.screen == dao::ui::GameMenuScreen::Inventory) {
+              ctx.inventory_menu_renderer.scroll_list(ctx.inventory_menu_state,
+                                                      event.wheel.y > 0 ? -3 : 3);
+              ctx.ui_dirty = true;
+            } else if (event.type == SDL_MOUSEWHEEL &&
                        ctx.game_menu.screen == dao::ui::GameMenuScreen::Options) {
               auto& options = ctx.game_menu.options;
               if (options.tab == dao::ui::OptionsTab::Controls) {
@@ -1962,6 +2013,61 @@ void run_interactive_event_loop(Context& ctx) {
                     ctx.ui_dirty = true;
                   }
                 }
+              } else if (ctx.game_menu.screen == dao::ui::GameMenuScreen::Inventory) {
+                const auto close_inventory = [&]() {
+                  ctx.inventory_menu_state.clear();
+                  ctx.game_menu.resume();
+                  ctx.ui_dirty = true;
+                  std::printf("menu: inventory closed\n");
+                  std::fflush(stdout);
+                };
+                const auto move_selection = [&](int delta) {
+                  auto& state = ctx.inventory_menu_state;
+                  const auto display = state.display_items();
+                  if (display.empty()) {
+                    return;
+                  }
+                  int position = 0;
+                  for (std::size_t index = 0; index < display.size(); ++index) {
+                    if (display[index] == state.selected_item) {
+                      position = static_cast<int>(index);
+                      break;
+                    }
+                  }
+                  const int count = static_cast<int>(display.size());
+                  position = ((position + delta) % count + count) % count;
+                  state.select_item(display[static_cast<std::size_t>(position)]);
+                  ctx.inventory_menu_renderer.ensure_selection_visible(state);
+                };
+                if ((key == SDLK_ESCAPE || key == SDLK_i) && !key_repeat) {
+                  close_inventory();
+                } else if ((key == SDLK_LEFT || key == SDLK_a) && !key_repeat) {
+                  const int tab = static_cast<int>(ctx.inventory_menu_state.tab);
+                  ctx.inventory_menu_state.set_tab(static_cast<dao::ui::InventoryTab>(
+                      (tab + static_cast<int>(dao::ui::kInventoryTabCount) - 1) %
+                      static_cast<int>(dao::ui::kInventoryTabCount)));
+                  ctx.ui_dirty = true;
+                } else if ((key == SDLK_RIGHT || key == SDLK_d || key == SDLK_TAB) &&
+                           !key_repeat) {
+                  const int tab = static_cast<int>(ctx.inventory_menu_state.tab);
+                  ctx.inventory_menu_state.set_tab(static_cast<dao::ui::InventoryTab>(
+                      (tab + 1) % static_cast<int>(dao::ui::kInventoryTabCount)));
+                  ctx.ui_dirty = true;
+                } else if (key == SDLK_UP || key == SDLK_w) {
+                  move_selection(-1);
+                  ctx.ui_dirty = true;
+                } else if (key == SDLK_DOWN || key == SDLK_s) {
+                  move_selection(1);
+                  ctx.ui_dirty = true;
+                } else if (key == SDLK_PAGEUP || key == SDLK_PAGEDOWN) {
+                  ctx.inventory_menu_renderer.scroll_list(ctx.inventory_menu_state,
+                                                          key == SDLK_PAGEUP ? -6 : 6);
+                  ctx.ui_dirty = true;
+                } else if ((key == SDLK_RETURN || key == SDLK_KP_ENTER || key == SDLK_SPACE) &&
+                           !key_repeat) {
+                  ctx.inventory_menu_state.cycle_sort();
+                  ctx.ui_dirty = true;
+                }
               } else if (ctx.game_menu.screen == dao::ui::GameMenuScreen::SaveSelect ||
                          ctx.game_menu.screen == dao::ui::GameMenuScreen::LoadSelect) {
                 if (key == SDLK_UP || key == SDLK_w) {
@@ -2186,6 +2292,53 @@ void run_interactive_event_loop(Context& ctx) {
                 if (changed) {
                   ctx.ui_dirty = true;
                 }
+              } else if (ctx.game_menu.screen == dao::ui::GameMenuScreen::Inventory) {
+                double sx = 0.0;
+                double sy = 0.0;
+                bool changed = false;
+                if (stage_from_window(event.motion.x, event.motion.y, ctx.width, ctx.height,
+                                      ctx.window, sx, sy)) {
+                  auto& state = ctx.inventory_menu_state;
+                  const auto& renderer = ctx.inventory_menu_renderer;
+                  const int hover_tab = renderer.tab_at(sx, sy);
+                  const bool hover_close = renderer.close_at(sx, sy);
+                  const int hover_arrow = renderer.arrow_at(sx, sy);
+                  const int hover_row = renderer.row_at(state, sx, sy);
+                  const int hover_slot = renderer.slot_at(sx, sy);
+                  const int hover_sort = renderer.sort_at(sx, sy);
+                  const bool hover_lock = renderer.lock_at(sx, sy);
+                  if (state.hover_tab != hover_tab) {
+                    state.hover_tab = hover_tab;
+                    changed = true;
+                  }
+                  if (state.hover_close != hover_close) {
+                    state.hover_close = hover_close;
+                    changed = true;
+                  }
+                  if (state.hover_arrow != hover_arrow) {
+                    state.hover_arrow = hover_arrow;
+                    changed = true;
+                  }
+                  if (state.hover_row != hover_row) {
+                    state.hover_row = hover_row;
+                    changed = true;
+                  }
+                  if (state.hover_slot != hover_slot) {
+                    state.hover_slot = hover_slot;
+                    changed = true;
+                  }
+                  if (state.hover_sort != hover_sort) {
+                    state.hover_sort = hover_sort;
+                    changed = true;
+                  }
+                  if (state.hover_lock != hover_lock) {
+                    state.hover_lock = hover_lock;
+                    changed = true;
+                  }
+                }
+                if (changed) {
+                  ctx.ui_dirty = true;
+                }
               } else if (ctx.game_menu.screen == dao::ui::GameMenuScreen::SaveSelect ||
                          ctx.game_menu.screen == dao::ui::GameMenuScreen::LoadSelect) {
                 double sx = 0.0;
@@ -2373,6 +2526,45 @@ void run_interactive_event_loop(Context& ctx) {
                         ctx.ui_dirty = true;
                       }
                     }
+                  }
+                } else if (ctx.game_menu.screen == dao::ui::GameMenuScreen::Inventory) {
+                  auto& state = ctx.inventory_menu_state;
+                  const auto& renderer = ctx.inventory_menu_renderer;
+                  const auto close_inventory = [&]() {
+                    state.clear();
+                    ctx.game_menu.resume();
+                    ctx.ui_dirty = true;
+                    std::printf("menu: inventory closed\n");
+                    std::fflush(stdout);
+                  };
+                  play_menu_ui_sound("glo_gui/gui_button1", -3.0);
+                  if (renderer.close_at(sx, sy)) {
+                    close_inventory();
+                  } else if (const int tab = renderer.tab_at(sx, sy); tab >= 0) {
+                    state.set_tab(static_cast<dao::ui::InventoryTab>(tab));
+                    ctx.ui_dirty = true;
+                  } else if (const int arrow = renderer.arrow_at(sx, sy); arrow >= 0) {
+                    if (!state.characters.empty()) {
+                      const int count = static_cast<int>(state.characters.size());
+                      state.character = ((state.character + (arrow == 0 ? -1 : 1)) % count + count) % count;
+                      ctx.ui_dirty = true;
+                    }
+                  } else if (renderer.sort_at(sx, sy) >= 0) {
+                    state.cycle_sort();
+                    ctx.ui_dirty = true;
+                  } else if (renderer.lock_at(sx, sy)) {
+                    std::printf("inventory: equipment lock clicked\n");
+                    std::fflush(stdout);
+                  } else if (const int row = renderer.row_at(state, sx, sy); row >= 0) {
+                    const auto display = state.display_items();
+                    const int position = state.list_scroll + row;
+                    if (position >= 0 && position < static_cast<int>(display.size())) {
+                      state.select_item(display[static_cast<std::size_t>(position)]);
+                      ctx.ui_dirty = true;
+                    }
+                  } else if (const int slot = renderer.slot_at(sx, sy); slot >= 0) {
+                    std::printf("inventory: slot %d clicked\n", slot);
+                    std::fflush(stdout);
                   }
                 } else if (ctx.game_menu.screen == dao::ui::GameMenuScreen::SaveName) {
                   const int button = ctx.game_menu_renderer.popup_button_at(
@@ -2663,6 +2855,17 @@ void run_interactive_event_loop(Context& ctx) {
                       ctx.script_state != nullptr ? ctx.script_state->dog_name : std::string();
                   dao::viewer::journal_open(ctx.journal_ops);
                   ctx.game_menu.open_journal();
+                  ctx.reset_menu_input();
+                  ctx.ui_dirty = true;
+                }
+                break;
+              case SDLK_i:
+                if (down_state && !conversation_locked && !ctx.cut_playback) {
+                  ctx.mouse_look = false;
+                  SDL_SetRelativeMouseMode(SDL_FALSE);
+                  ctx.forward = ctx.backward = ctx.strafe_left = ctx.strafe_right = false;
+                  ctx.up = ctx.down = ctx.boost = ctx.turn_left = ctx.turn_right = ctx.tilt_up = ctx.tilt_down = false;
+                  open_inventory();
                   ctx.reset_menu_input();
                   ctx.ui_dirty = true;
                 }
@@ -6505,7 +6708,8 @@ void run_interactive_event_loop(Context& ctx) {
           const double player[2] = {ctx.player_x, ctx.player_y};
           const bool hide_hud_for_menu =
               ctx.game_menu.active() &&
-              ctx.game_menu.screen != dao::ui::GameMenuScreen::Saving;
+              ctx.game_menu.screen != dao::ui::GameMenuScreen::Saving &&
+              ctx.game_menu.screen != dao::ui::GameMenuScreen::Inventory;
           if (!ctx.no_hud && !hide_hud_for_menu) {
             const auto hud_t0 = std::chrono::steady_clock::now();
             const char* mode = ctx.noclip ? "NOCLIP" : (ctx.fly_mode ? "FLY" : "WALK");

@@ -9,6 +9,7 @@
 #include <string_view>
 #include <vector>
 
+#include "dao/ui/inventory_menu.hpp"
 #include "dao/ui/journal_menu.hpp"
 #include "dao/ui/options_menu.hpp"
 #include "dao/ui/save_menu.hpp"
@@ -25,6 +26,7 @@ enum class GameMenuScreen {
   ExitConfirm,
   LoadSelect,
   Journal,
+  Inventory,
   Options,
   ScriptPopup,
 };
@@ -80,6 +82,14 @@ struct GameMenuState {
   }
   void open_journal() {
     screen = GameMenuScreen::Journal;
+    pause_focus = -1;
+    pause_hover = -1;
+    pause_pressed = -1;
+    pause_rollover.fill(0.0);
+    clear_modal_hover();
+  }
+  void open_inventory() {
+    screen = GameMenuScreen::Inventory;
     pause_focus = -1;
     pause_hover = -1;
     pause_pressed = -1;
@@ -153,6 +163,8 @@ class GameMenuRenderer {
               const GameMenuState& state, const SaveMenuState& save_state,
               const SaveMenuRenderer& save_renderer, const JournalMenuState& journal_state,
               const JournalMenuRenderer& journal_renderer,
+              const InventoryMenuState& inventory_state,
+              const InventoryMenuRenderer& inventory_renderer,
               const std::function<std::string(std::uint32_t, std::string_view)>& localize,
               bool include_save_hover = true) const;
 

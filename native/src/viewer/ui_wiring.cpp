@@ -91,6 +91,8 @@ void ui_redraw_overlay(UiWiringState& state) {
   auto& save_menu_renderer = state.save_menu_renderer;
   auto& journal_menu_state = state.journal_menu_state;
   auto& journal_menu_renderer = state.journal_menu_renderer;
+  auto& inventory_menu_state = state.inventory_menu_state;
+  auto& inventory_menu_renderer = state.inventory_menu_renderer;
   auto& ui_texture = state.ui_texture;
   auto& ui_texture_ready = state.ui_texture_ready;
   auto& ui_dirty = state.ui_dirty;
@@ -106,9 +108,11 @@ void ui_redraw_overlay(UiWiringState& state) {
   game_menu.time_seconds = ui_time_seconds;
   game_menu.options.time_seconds = ui_time_seconds;
   journal_menu_state.time_seconds = ui_time_seconds;
+  inventory_menu_state.time_seconds = ui_time_seconds;
   game_menu_renderer.render(ui_texture.rgba, width, height, game_menu, save_menu_state,
                             save_menu_renderer, journal_menu_state, journal_menu_renderer,
-                            localize_menu, false);
+                            inventory_menu_state, inventory_menu_renderer, localize_menu,
+                            false);
   ++ui_texture.revision;
   ui_texture_ready = true;
   ui_dirty = false;

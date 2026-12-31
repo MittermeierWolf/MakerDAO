@@ -540,6 +540,7 @@ void GameMenuRenderer::render(
     std::vector<std::uint8_t>& canvas, int width, int height, const GameMenuState& state,
     const SaveMenuState& save_state, const SaveMenuRenderer& save_renderer,
     const JournalMenuState& journal_state, const JournalMenuRenderer& journal_renderer,
+    const InventoryMenuState& inventory_state, const InventoryMenuRenderer& inventory_renderer,
     const std::function<std::string(std::uint32_t, std::string_view)>& localize,
     bool include_save_hover) const {
   if (impl_ == nullptr || state.screen == GameMenuScreen::None ||
@@ -547,7 +548,8 @@ void GameMenuRenderer::render(
     return;
   }
   if (!((state.screen == GameMenuScreen::Options && impl_->options != nullptr) ||
-        (state.screen == GameMenuScreen::Journal && journal_renderer.ready()))) {
+        (state.screen == GameMenuScreen::Journal && journal_renderer.ready()) ||
+        (state.screen == GameMenuScreen::Inventory && inventory_renderer.ready()))) {
     std::fill(canvas.begin(), canvas.end(), std::uint8_t{0});
   }
   const auto text = [&](std::uint32_t strref, std::string_view fallback) {
@@ -759,6 +761,10 @@ void GameMenuRenderer::render(
   }
   if (state.screen == GameMenuScreen::Journal) {
     journal_renderer.render(canvas, width, height, journal_state, localize);
+    return;
+  }
+  if (state.screen == GameMenuScreen::Inventory) {
+    inventory_renderer.render(canvas, width, height, inventory_state, localize);
     return;
   }
   if (state.screen == GameMenuScreen::Options) {
