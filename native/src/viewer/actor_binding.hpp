@@ -24,6 +24,10 @@ struct ActorBindingState {
   std::size_t& parts;
   int& unreadable_models;
   const std::string& tag_filter;
+  // Selected character-creator head preset (--player-morph). Applies to the
+  // synthetic/placed PLAYER creature body so cutscenes match the walking body
+  // instead of falling back to the template default head morph.
+  const std::string& player_morph;
   bool& cut_requested;
   const std::set<const AreaObject*>& synthetic_cut_objects;
   const std::map<std::string, std::size_t>& cut_object_alias;

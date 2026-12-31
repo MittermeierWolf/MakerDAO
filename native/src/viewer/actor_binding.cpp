@@ -185,9 +185,25 @@ void bind_placed_creatures(ActorBindingState& state) {
         }
       }
     }
+    std::string object_tag = object->tag.value_or("");
+    if (const auto nul = object_tag.find('\0'); nul != std::string::npos) {
+      object_tag.resize(nul);
+    }
+    const bool is_player_actor = lower_text(object_tag) == "player";
     HeadMorph morph;
-    if (const auto* appearance_data = document.root->find("Appearance Data");
-        appearance_data != nullptr) {
+    if (is_player_actor && !state.player_morph.empty()) {
+      try {
+        morph = read_head_morph(manager, state.player_morph);
+        if (std::getenv("DAO_TRACE_VIEWER") != nullptr) {
+          std::printf("actor binding: PLAYER uses morph %s (%zu meshes)\n",
+                      state.player_morph.c_str(), morph.meshes.size());
+          std::fflush(stdout);
+        }
+      } catch (const std::exception&) {
+        morph = {};
+      }
+    } else if (const auto* appearance_data = document.root->find("Appearance Data");
+               appearance_data != nullptr) {
       if (const auto* structure =
               std::get_if<dao::gff3::StructPtr>(&appearance_data->value.storage);
           structure != nullptr && *structure) {

@@ -640,6 +640,15 @@ slider-group customisation remain unwired; details in
 headless `dao-area-view` run with female placeholder + HF_CPS_P02.mop + all hero
 identity/background flags.
 
+## Phase 138 — Cutscene player morph fix
+
+Fixed the cutscene "always the same character" bug: viewer `bind_placed_creatures`
+(`ActorBindingState::player_morph`) now overrides the `PLAYER` creature body's head
+morph with `--player-morph`, so embedded dialogue line cuts and standalone cuts use
+the character-creator preset instead of the placeholder `.utc` default head morph.
+`dao-game` standalone cut passes now also forward `--player`/`--player-morph`.
+Details/verification in `docs/native/phase-138-cutscene-player-morph.md`.
+
 ## Next Move
 
 1. Real combat follow-up (phases 94/95 targeting, hover glow, 1-point contact,

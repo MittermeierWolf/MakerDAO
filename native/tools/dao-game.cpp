@@ -1541,6 +1541,14 @@ int main(int argc, char** argv) {
           }
           arguments.push_back("--interactive");
           arguments.push_back("--cut-once");
+          if (!player_template.empty()) {
+            arguments.push_back("--player");
+            arguments.push_back(player_template);
+          }
+          if (!morph.empty()) {
+            arguments.push_back("--player-morph");
+            arguments.push_back(morph);
+          }
         } else if (!next_save.empty()) {
           arguments.push_back("--load-save");
           arguments.push_back(next_save);
