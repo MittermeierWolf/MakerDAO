@@ -1,7 +1,5 @@
 #include "viewer/chargen_backdrop.hpp"
 
-#include "dao/ui/chargen_menu.hpp"
-
 #include <deque>
 
 #include "viewer/camera.hpp"
@@ -21,22 +19,20 @@ constexpr double kPi = 3.14159265358979323846;
 // Retail GUIPaperdollScene::UpdateCamera constants (DAODecomp 0x007B38A0 and
 // the .data block 0x00C0FD64..0x00C0FD84).
 constexpr double kCharGenSubjectHeight = 1.9;
-constexpr double kCameraFitMargin = 1.1;
+// Full-body framing measured against the retail still: subject occupies ~92%
+// of the window height with the head ~7.6% below the top and boots near the
+// bottom edge, so the camera looks slightly above the subject centre.
+constexpr double kBodyFitMargin = 1.086;
+constexpr double kBodyLookUp = 0.075;
+// Character centre fraction across the live 3D viewport (retail: character
+// centre at ~0.40 of the screen, 3D viewport ending at ~0.63 => 0.635).
+constexpr double kBodyCenterFraction = 0.635;
 constexpr double kCameraFovDegrees = 45.0;
 constexpr double kCameraPitchDegrees = -10.0;
-constexpr double kCameraShift = -0.7;
 // The software stage renders raw linear values without the engine's display
 // grade; boost the `_lc` figure lights so the character reads like the retail
 // key-lit preview against the dark stone room, then apply the grade below.
 constexpr float kCharacterLightBoost = 2.0F;
-// The 1024x768 menu stage; the preview rect is shared with the menu compositor
-// (flat left field up to the baked UI panel edge; chrome is drawn over it).
-constexpr double kStageWidth = 1024.0;
-constexpr double kStageHeight = 768.0;
-constexpr double kPreviewX = dao::ui::kChargenPreviewX;
-constexpr double kPreviewY = dao::ui::kChargenPreviewY;
-constexpr double kPreviewWidth = dao::ui::kChargenPreviewWidth;
-constexpr double kPreviewHeight = dao::ui::kChargenPreviewHeight;
 
 struct ChargenFog {
   bool enabled = false;
@@ -472,7 +468,6 @@ bool ChargenStage::render(const std::vector<PaperdollPart>& parts, int width, in
   double shift = 0.0;
   const double fov_degrees = kCameraFovDegrees;
   const double aspect = static_cast<double>(width) / static_cast<double>(height);
-  bool use_crop = false;
 
   if (head_preset) {
     // Head/bust close-up: locate the posed head bounds in world space.
@@ -532,26 +527,22 @@ bool ChargenStage::render(const std::vector<PaperdollPart>& parts, int width, in
         head_height = 0.28;
       }
     }
-    // Keep both pauldrons inside the narrow preview panel: same framing scale
-    // the studio bust used (head height * 1.86), under the retail camera
-    // direction/pitch so the room stays coherent behind the bust.
-    // Same bust framing scale as the narrow phase-170 panel (head height *
-    // 1.86, ~1.27 m visible); under the wider 490 px preview aspect this now
-    // leaves ~65 px margins beside the pauldrons instead of overflowing.
+    // Bust framing scale matches the phase-170 panel (head height * 1.86,
+    // ~1.27 m visible) so head/shoulders/upper chest fill the wider preview
+    // with margins beside both pauldrons.
     const double half_height = head_height * 1.86 * 1.02;
     distance = half_height / std::tan(0.5 * fov_degrees * kPi / 180.0);
     target = {head_center[0], head_center[1] - head_height * 0.26, head_center[2]};
   } else {
     const double half_height = kCharGenSubjectHeight * 0.5;
-    // Preview shows the full stage height now, so the retail fit margin applies
-    // directly: a 1.9 m human fills ~91% of the panel with head/boot margins.
-    distance = half_height / std::tan(0.5 * fov_degrees * kPi / 180.0) * kCameraFitMargin;
-    target = {char_pos[0], char_pos[1] + half_height, char_pos[2]};
-    // Retail slides the camera along its right rail so the subject sits
-    // left-of-centre; measured against the retail still the character centre
-    // is at ~0.31 of the full 1024 stage (0.31*1024 = 317 px => 0.53 m slide).
-    shift = 0.53;
-    use_crop = true;
+    distance = half_height / std::tan(0.5 * fov_degrees * kPi / 180.0) * kBodyFitMargin;
+    target = {char_pos[0], char_pos[1] + half_height + kBodyLookUp, char_pos[2]};
+    // Keep the character centre at kBodyCenterFraction of the preview viewport
+    // at any aspect ratio; the slide scales with the visible width so the
+    // composition stays right-of-centre as the 3D area widens.
+    const double visible_height = 2.0 * distance * std::tan(0.5 * fov_degrees * kPi / 180.0);
+    const double half_width = 0.5 * visible_height * aspect;
+    shift = (1.0 - 2.0 * kBodyCenterFraction) * half_width;
   }
 
   // Camera orbit (drag): rotate the view around the character's vertical axis.
@@ -582,34 +573,8 @@ bool ChargenStage::render(const std::vector<PaperdollPart>& parts, int width, in
                                          eye[2] + forward[2]};
   const auto view = make_look_at(eye, look_point, world_up);
   Mat4 vp;
-  if (use_crop) {
-    // Render the retail 1024x768 full-frame camera framing and crop the
-    // preview rect (0,0,490,768) with a matching off-axis clip transform.
-    const Mat4 full_projection =
-        make_perspective(fov_degrees * kPi / 180.0, kStageWidth / kStageHeight, 0.1, 200.0);
-    const double x_min = kPreviewX / kStageWidth * 2.0 - 1.0;
-    const double x_max = (kPreviewX + kPreviewWidth) / kStageWidth * 2.0 - 1.0;
-    const double y_top = 1.0 - kPreviewY / kStageHeight * 2.0;
-    const double y_bottom = 1.0 - (kPreviewY + kPreviewHeight) / kStageHeight * 2.0;
-    const double half_x = 0.5 * (x_max - x_min);
-    const double center_x = 0.5 * (x_max + x_min);
-    const double half_y = 0.5 * (y_top - y_bottom);
-    const double center_y = 0.5 * (y_top + y_bottom);
-    Mat4 crop;
-    for (float& entry : crop.m) {
-      entry = 0.0F;
-    }
-    crop.m[0] = static_cast<float>(1.0 / half_x);
-    crop.m[5] = static_cast<float>(1.0 / half_y);
-    crop.m[10] = 1.0F;
-    crop.m[12] = static_cast<float>(-center_x / half_x);
-    crop.m[13] = static_cast<float>(-center_y / half_y);
-    crop.m[15] = 1.0F;
-    vp = Mat4::multiply(Mat4::multiply(crop, full_projection), view);
-  } else {
-    const auto projection = make_perspective(fov_degrees * kPi / 180.0, aspect, 0.1, 200.0);
-    vp = Mat4::multiply(projection, view);
-  }
+  const auto projection = make_perspective(fov_degrees * kPi / 180.0, aspect, 0.1, 200.0);
+  vp = Mat4::multiply(projection, view);
 
   if (std::getenv("DAO_CHARGEN_BACKDROP_DEBUG") != nullptr) {
     std::fprintf(stderr, "chargen camera: %s eye %.2f %.2f %.2f target %.2f %.2f %.2f "

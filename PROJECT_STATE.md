@@ -1128,13 +1128,17 @@ composite with `ChargenStage`: the `char_stage` room (expanded lightmap Static1
 shadow, and the live posed character are rendered together under the derived
 retail chargen camera (yaw 150 deg, 10 deg down pitch, 45 deg FOV, 1.9 m fit at
 the `char_chargen` waypoint, cropped to the widened 0,0 490x768 left-field
-preview rect with the retail right-rail slide; baked UI chrome composited over
-the preview in both CPU and GPU paths). Race heights are now race-accurate (dwarf visibly shorter,
+right-anchored stage whose UI panel fills the window height and whose live 3D
+preview fills the remaining left field at any aspect ratio; baked UI chrome
+composited over the preview in both CPU and GPU paths, no letterbox bars). Race heights are now race-accurate (dwarf visibly shorter,
 matching the retail reference); character grounding, warm key/green fill, fog
 and dark/warm balance match the retail stills by region-mean measurement. Room
 layer snapshot + LUT grade keep steady-state frames ~10 ms. Shared
 `draw_fx_cards` in `scene_draw`; `SoftwareBackend` gained
-`flush`/`save_state`/`restore_state`. ctest 56/56, pytest 529/20 skipped.
+`flush`/`save_state`/`restore_state`. The chargen UI stage is now
+height-scaled and right-anchored with the live preview filling the full left
+field (no more windowboxing at any resolution; verified at 1024x768 and
+1920x1080 via `DAO_CHARGEN_WINDOW`). ctest 56/56, pytest 529/20 skipped.
 Details in `docs/native/phase-171-chargen-live-stage.md`.
 
 ## Next Move

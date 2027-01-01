@@ -2508,9 +2508,19 @@ int main(int argc, char** argv) {
   double chargen_drag_last_x = 0.0;
   bool chargen_preview_preloaded = false;
   dao::render::Texture chargen_preview_texture;
-  chargen_preview_texture.width = dao::ui::kChargenPreviewWidth;
-  chargen_preview_texture.height = dao::ui::kChargenPreviewHeight;
+  chargen_preview_texture.width = 1;
+  chargen_preview_texture.height = 1;
   chargen_preview_texture.mipmaps = false;
+  // The chargen UI stage is height-scaled and right-anchored; the live 3D
+  // preview covers the full left field up to the baked panel edge.
+  const auto chargen_preview_size = [&]() -> std::pair<int, int> {
+    const double s = height > 0 ? static_cast<double>(height) / dao::ui::kChargenStageHeight : 1.0;
+    const double panel_edge =
+        static_cast<double>(width) -
+        (dao::ui::kChargenStageWidth - dao::ui::kChargenPanelLeft) * s;
+    const int pw = std::max(1, static_cast<int>(std::lround(panel_edge)));
+    return {pw, std::max(1, height)};
+  };
   const auto update_chargen_preview = [&](double dt) {
     if (!chargen_body.has_value() || !chargen_body->active) {
       return false;
@@ -2557,22 +2567,25 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "chargen stage unavailable: %s\n", stage_error.c_str());
       }
     }
+    const auto [preview_width, preview_height] = chargen_preview_size();
     bool preview_ok = false;
     if (chargen_stage && chargen_stage->ready()) {
-      preview_ok = chargen_stage->render(parts, dao::ui::kChargenPreviewWidth,
-                                         dao::ui::kChargenPreviewHeight, chargen_bust,
+      preview_ok = chargen_stage->render(parts, preview_width, preview_height, chargen_bust,
                                          chargen_preview_yaw, chargen_fx_time, preview);
     } else {
-      preview_ok = dao::viewer::render_paperdoll(
-          parts, dao::ui::kChargenPreviewWidth, dao::ui::kChargenPreviewHeight, preview, -0.25,
-          chargen_bust, chargen_bust ? 0.0 : 0.15);
+      preview_ok = dao::viewer::render_paperdoll(parts, preview_width, preview_height, preview,
+                                                 -0.25, chargen_bust, chargen_bust ? 0.0 : 0.15);
     }
     if (!preview_ok) {
       return false;
     }
     if (use_vulkan_menu && menu_overlay.ready()) {
-      chargen_preview_texture.width = dao::ui::kChargenPreviewWidth;
-      chargen_preview_texture.height = dao::ui::kChargenPreviewHeight;
+      if (chargen_preview_texture.width != preview_width ||
+          chargen_preview_texture.height != preview_height) {
+        chargen_preview_preloaded = false;
+      }
+      chargen_preview_texture.width = preview_width;
+      chargen_preview_texture.height = preview_height;
       chargen_preview_texture.mipmaps = false;
       chargen_preview_texture.rgba = std::move(preview);
       ++chargen_preview_texture.revision;
@@ -2581,8 +2594,7 @@ int main(int argc, char** argv) {
         chargen_preview_preloaded = true;
       }
     } else {
-      chargen_menu.set_preview(std::move(preview), dao::ui::kChargenPreviewWidth,
-                               dao::ui::kChargenPreviewHeight);
+      chargen_menu.set_preview(std::move(preview), preview_width, preview_height);
     }
     return true;
   };
@@ -2707,13 +2719,15 @@ int main(int argc, char** argv) {
   const auto build_chargen_gpu_quads = [&]() {
     update_chargen_portrait();
     chargen_quads.clear();
-    const double stage_scale = std::min(width / 1920.0, height / 1080.0);
-    const int stage_x =
-        static_cast<int>(std::lround((width - 1024.0 * stage_scale) / 2.0));
-    const int stage_y =
-        static_cast<int>(std::lround((height - 768.0 * stage_scale) / 2.0));
-    const int stage_w = std::max(1, static_cast<int>(std::lround(1024.0 * stage_scale)));
-    const int stage_h = std::max(1, static_cast<int>(std::lround(768.0 * stage_scale)));
+    const double stage_scale = static_cast<double>(height) / dao::ui::kChargenStageHeight;
+    const double stage_w_d = dao::ui::kChargenStageWidth * stage_scale;
+    const double stage_h_d = dao::ui::kChargenStageHeight * stage_scale;
+    const double stage_x_d = static_cast<double>(width) - stage_w_d;
+    const double stage_y_d = static_cast<double>(height) - stage_h_d;
+    const int stage_x = static_cast<int>(std::lround(stage_x_d));
+    const int stage_y = static_cast<int>(std::lround(stage_y_d));
+    const int stage_w = std::max(1, static_cast<int>(std::lround(stage_w_d)));
+    const int stage_h = std::max(1, static_cast<int>(std::lround(stage_h_d)));
     const auto add_stage_quad = [&](const dao::render::Texture* texture) {
       if (texture == nullptr) return;
       dao::ui::DisplayQuad quad;
@@ -2734,27 +2748,26 @@ int main(int argc, char** argv) {
     };
     add_stage_quad(chargen_menu.base_texture(chargen_menu.screen()));
     if (!chargen_preview_texture.rgba.empty()) {
-      const double x0 = stage_scale * dao::ui::kChargenPreviewX;
-      const double y0 = stage_scale * dao::ui::kChargenPreviewY;
-      const double x1 = stage_scale * (dao::ui::kChargenPreviewX + dao::ui::kChargenPreviewWidth);
-      const double y1 = stage_scale * (dao::ui::kChargenPreviewY + dao::ui::kChargenPreviewHeight);
-      dao::ui::DisplayQuad quad;
-      quad.texture = &chargen_preview_texture;
-      quad.corners[0][0] = static_cast<float>(stage_x + x0);
-      quad.corners[0][1] = static_cast<float>(stage_y + y0);
-      quad.corners[1][0] = static_cast<float>(stage_x + x1);
-      quad.corners[1][1] = static_cast<float>(stage_y + y0);
-      quad.corners[2][0] = static_cast<float>(stage_x + x0);
-      quad.corners[2][1] = static_cast<float>(stage_y + y1);
-      quad.corners[3][0] = static_cast<float>(stage_x + x1);
-      quad.corners[3][1] = static_cast<float>(stage_y + y1);
-      quad.tint[0] = 1.0F;
-      quad.tint[1] = 1.0F;
-      quad.tint[2] = 1.0F;
-      quad.alpha = 1.0F;
-      chargen_quads.push_back(quad);
-      // Baked UI chrome (title ornament, panel caps/borders) composited over
-      // the live stage: transparent where the base layer is flat background.
+      const double x1 = std::min(static_cast<double>(width), stage_x_d + dao::ui::kChargenPanelLeft * stage_scale);
+      if (x1 > 0.0) {
+        dao::ui::DisplayQuad quad;
+        quad.texture = &chargen_preview_texture;
+        quad.corners[0][0] = 0.0F;
+        quad.corners[0][1] = 0.0F;
+        quad.corners[1][0] = static_cast<float>(x1);
+        quad.corners[1][1] = 0.0F;
+        quad.corners[2][0] = 0.0F;
+        quad.corners[2][1] = static_cast<float>(height);
+        quad.corners[3][0] = static_cast<float>(x1);
+        quad.corners[3][1] = static_cast<float>(height);
+        quad.tint[0] = 1.0F;
+        quad.tint[1] = 1.0F;
+        quad.tint[2] = 1.0F;
+        quad.alpha = 1.0F;
+        chargen_quads.push_back(quad);
+      }
+      // Baked UI layer (opaque right panel; title ornament/caps/borders over the
+      // preview; flat background in the left 3D field transparent).
       if (const auto* chrome = chargen_menu.chrome_texture(chargen_menu.screen());
           chrome != nullptr) {
         add_stage_quad(chrome);
@@ -2787,7 +2800,7 @@ int main(int argc, char** argv) {
   const auto render_chargen_screen = [&]() {
     update_chargen_portrait();
     ensure_save_surface();
-    const double stage_scale = std::min(width / 1920.0, height / 1080.0);
+    const double stage_scale = static_cast<double>(height) / dao::ui::kChargenStageHeight;
     chargen_menu.compose_frame(save_canvas, width, height, std::max(0.01, stage_scale));
     if (renderer != nullptr) {
       SDL_UpdateTexture(save_texture, nullptr, save_canvas.data(), width * 4);
@@ -2978,6 +2991,18 @@ int main(int argc, char** argv) {
     const double oy = (height - 768.0 * scale) / 2.0;
     sx = (lx - ox) / scale;
     sy = (ly - oy) / scale;
+    return true;
+  };
+  const auto chargen_stage_from_window = [&](int wx, int wy, double& sx, double& sy) -> bool {
+    double lx = 0.0;
+    double ly = 0.0;
+    if (!logical_from_window(wx, wy, lx, ly) || width <= 0 || height <= 0) {
+      return false;
+    }
+    const double scale = static_cast<double>(height) / dao::ui::kChargenStageHeight;
+    const double ox = static_cast<double>(width) - dao::ui::kChargenStageWidth * scale;
+    sx = (lx - ox) / scale;
+    sy = (ly - 0.0) / scale;
     return true;
   };
   const auto menu_stage_from_window = [&](int wx, int wy, double& sx, double& sy) -> bool {
@@ -3805,7 +3830,7 @@ int main(int argc, char** argv) {
       } else if (event.type == SDL_MOUSEMOTION && screen == Screen::Chargen) {
         double sx = 0.0;
         double sy = 0.0;
-        if (options_stage_from_window(event.motion.x, event.motion.y, sx, sy)) {
+        if (chargen_stage_from_window(event.motion.x, event.motion.y, sx, sy)) {
           if (chargen_preview_dragging) {
             if ((event.motion.state & SDL_BUTTON_LMASK) != 0) {
               const double delta = sx - chargen_drag_last_x;
@@ -3828,8 +3853,9 @@ int main(int argc, char** argv) {
                  event.button.button == SDL_BUTTON_LEFT && screen == Screen::Chargen) {
         double sx = 0.0;
         double sy = 0.0;
-        if (options_stage_from_window(event.button.x, event.button.y, sx, sy)) {
-          if (sx >= 10.0 && sx <= 350.0 && sy >= 40.0 && sy <= 740.0) {
+        if (chargen_stage_from_window(event.button.x, event.button.y, sx, sy)) {
+          if (sx <= static_cast<double>(dao::ui::kChargenPanelLeft) && sy >= 0.0 &&
+              sy <= dao::ui::kChargenStageHeight) {
             // Left-drag in the 3D stage orbits the character turntable.
             chargen_preview_dragging = true;
             chargen_drag_last_x = sx;

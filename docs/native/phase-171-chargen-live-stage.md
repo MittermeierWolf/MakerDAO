@@ -50,25 +50,44 @@ uses the same derived retail framing the area viewer probe used:
 - the view is built from `eye + forward` (camera slides along its rail without
   re-aiming at the subject; re-aiming cancelled the off-centre composition).
 
-### Preview/chrome compositing
+### Preview/chrome compositing and full-window layout
 
-The baked UI base plates are now treated as a two-layer source: flat background
-pixels exact `(12,10,8)` are transparent, everything else (title ornament,
-header rules, panel caps/borders) is "chrome". `ChargenMenu` builds a lazy
-per-screen chrome mask + texture; the CPU overlay masks preview pixels where
-the base has chrome, and the GPU quad path draws `chrome_texture(screen)` after
-the preview quad (before the text/icon overlay). The preview therefore spans
-the full left field without repainting over the UI chrome, and the shell and
-Appearance screens keep the retail look of the 3D stage running up to the
-panel edge. Orientation: bust framing keeps the phase-170 head-height*1.86
-scale, which under the wider 490 px aspect leaves ~65 px margins beside both
-pauldrons instead of clipping.
+The retail UI does not windowbox a 4:3 stage inside a wider window: the
+original screenshot (932x619 with grid overlay) shows the right UI panel
+occupying only ~36% of the width while the character centre is at ~0.40 of the
+screen and the 3D viewport runs to ~0.63 — i.e. the 1024x768 logical UI stage is
+scaled by window **height** and anchored to the **right** edge, while the live
+3D scene fills the entire remaining left field. We now do the same:
 
-Result on the real install: human head top near the top margin and boots near
-the bottom; dwarf head ~25% down with boots at the bottom (matches
-`character_creation_original_dwarf.jpeg`); column screen-left, wall/arch
-screen-right, stone floor receding below; warm key from screen-right/front
-with green/teal fill in deep shadow; haze cards drifting in the chamber.
+- `chargen_stage_map` uses `scale = window_height / 768`, `origin_x =
+  window_width - 1024 * scale`, `origin_y = 0`. The logical stage therefore
+  always fills the window height and reaches the right edge; no black
+  letterbox/pillarbox bars appear at any aspect ratio.
+- The live preview is rendered at exactly the window pixels left of the baked
+  panel edge: `preview_width = width - (1024 - 492) * scale`,
+  `preview_height = height`. `ChargenStage::render` now frames directly to the
+  preview viewport aspect (vertical FOV 45 deg, fit margin 1.086, subject
+  centre at 63.5% of the viewport width, head ~7.6% below the top / boots at the
+  bottom edge) instead of cropping a fixed 1024x768 full frame, so the
+  character stays the retail size and right-of-centre composition at every
+  aspect ratio.
+- The baked base plates are treated as a two-layer source: flat background
+  `(12,10,8)` in the left field (`x < 492`) is transparent, everything else
+  (right panel including its flat bg, header rules, title ornament, caps and
+  borders) is opaque chrome. `ChargenMenu::chrome_texture(screen)` exposes that
+  layer; `compose_frame` composites preview -> chrome -> dynamic text/icons
+  (CPU/SDL path), and the GPU quad path draws base -> preview -> chrome ->
+  overlay cache. Dynamic icons/text remain square (uniform height scale).
+- Mouse input uses `chargen_stage_from_window` with the same height-scaled,
+  right-anchored mapping; dragging anywhere left of `kChargenPanelLeft` orbits
+  the character.
+- `dao-chargen-shot` accepts `DAO_CHARGEN_WINDOW=WxH` to render the same
+  sequence at any window size for QA (defaults 1024x768).
+
+Verified at 1920x1080 and 1024x768 on the real install: full-bleed frames with
+no black bars, 3D scene extending edge-to-edge on the left to the panel edge,
+panel ~39-43% of width at 16:9 (retail ~36% at ~1.94), title ornament intact
+over the scene, no UI stretching/artifacts.
 
 ## Lighting, fog, shadow and grade
 
@@ -114,19 +133,21 @@ frames to ~11.5 ms (`dao-chargen-shot`, real install):
 - `cmake --build native/build` clean.
 - `ctest --test-dir native/build --output-on-failure`: 56/56 passed.
 - `.venv/bin/pytest -q`: 529 passed, 20 skipped.
-- Real-install stills via `dao-chargen-shot`: Race human/dwarf and Appearance
-  screens show the coherent chamber spanning the left field to the panel edge,
-  intact title ornament/panel chrome over the scene, grounded character with
-  contact shadow, correct race-relative heights and screen placement (human
-  bbox ~15–43% of width, centre ~29% vs retail ~23–39%, centre ~31%), and the
-  retail dark/warm balance. Dwarf probe is env-gated
-  (`DAO_CHARGEN_DWARF_PROBE=1`).
+- Real-install stills via `dao-chargen-shot` at 1024x768 and 1920x1080
+  (`DAO_CHARGEN_WINDOW=1920x1080`): Race human/dwarf and Appearance screens
+  fill the entire window with no black bars, the coherent chamber spans the
+  left field to the panel edge, title ornament/panel chrome sit intact over
+  the scene, grounded character with contact shadow, correct race-relative
+  heights and retail placement, and the dark/warm balance. Dwarf probe is
+  env-gated (`DAO_CHARGEN_DWARF_PROBE=1`).
 
 ## Remaining gaps
 
 - Haze wisp lands mid-left vs retail upper-right near the panel (fx emitter
   placement/camera-dependent).
-- The retail UI panel edge sits at ~0.53 of the frame while our baked panel
-  edge is at ~0.49; the remaining strip difference is in the baked UI layout.
+- The baked UI panel edge sits at logical x=492 (48% of the 1024 stage); retail
+  at ~1.94 aspect puts it at ~0.63 of screen / ~36% width, which matches the
+  height-scaled right-anchored layout (532/768 = 0.693 height -> 0.643 screen
+  edge at 1.94, 0.610 at 16:9).
 - The stage is still rendered in software; a GPU quad path would remove the
   ~10 ms CPU frame budget from the live menu.

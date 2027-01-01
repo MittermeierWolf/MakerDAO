@@ -614,7 +614,6 @@ struct ChargenMenu::Impl {
   std::array<bool, 5> base_ready{};
   mutable std::array<render::Texture, 5> chrome_bases;
   mutable std::array<bool, 5> chrome_ready{};
-  mutable std::array<std::vector<std::uint8_t>, 5> chrome_masks;
   mutable std::map<std::string, Image> icons;
   mutable std::map<int, std::unique_ptr<FontFace>> title_faces;
   mutable std::map<int, std::unique_ptr<FontFace>> body_faces;
@@ -629,25 +628,27 @@ struct ChargenMenu::Impl {
     const auto slot = static_cast<std::size_t>(index);
     const auto& base = bases[slot];
     const std::size_t pixels = static_cast<std::size_t>(base.width) * base.height;
-    auto& mask = chrome_masks[slot];
-    mask.assign(pixels, 0U);
     render::Texture texture;
     texture.width = base.width;
     texture.height = base.height;
     texture.mipmaps = false;
     texture.rgba.assign(pixels * 4U, 0U);
-    for (std::size_t i = 0; i < pixels; ++i) {
-      const std::uint8_t* src = &base.rgba[i * 4U];
-      const bool flat_bg = src[0] == 12U && src[1] == 10U && src[2] == 8U;
-      if (flat_bg) {
-        continue;
+    for (int y = 0; y < base.height; ++y) {
+      for (int x = 0; x < base.width; ++x) {
+        const std::size_t i = static_cast<std::size_t>(y * base.width + x);
+        const std::uint8_t* src = &base.rgba[i * 4U];
+        // Flat background in the left 3D field is transparent; the right
+        // panel (x >= kChargenPanelLeft) and all chrome stay opaque.
+        const bool flat_bg = src[0] == 12U && src[1] == 10U && src[2] == 8U;
+        if (flat_bg && x < kChargenPanelLeft) {
+          continue;
+        }
+        std::uint8_t* dst = &texture.rgba[i * 4U];
+        dst[0] = src[0];
+        dst[1] = src[1];
+        dst[2] = src[2];
+        dst[3] = 255U;
       }
-      mask[i] = 1U;
-      std::uint8_t* dst = &texture.rgba[i * 4U];
-      dst[0] = src[0];
-      dst[1] = src[1];
-      dst[2] = src[2];
-      dst[3] = 255U;
     }
     chrome_bases[slot] = std::move(texture);
     chrome_ready[slot] = true;
@@ -3660,33 +3661,11 @@ struct ChargenMenu::Impl {
     last_scale = scale > 0.0 ? scale : 1.0;
     Draw d(rgba, w, h, scale);
     if (include_preview && body_preview.valid()) {
-      // Live stage preview fills the flat left field up to the UI panel edge.
-      d.blit(body_preview, static_cast<double>(kChargenPreviewX),
-             static_cast<double>(kChargenPreviewY), static_cast<double>(kChargenPreviewWidth),
-             static_cast<double>(kChargenPreviewHeight));
-      const int base_index = static_cast<int>(screen);
-      if (base_index >= 0 && base_index < 5) {
-        ensure_chrome(base_index);
-        if (chrome_ready[static_cast<std::size_t>(base_index)] &&
-            bases[static_cast<std::size_t>(base_index)].width == 1024) {
-          const auto& mask = chrome_masks[static_cast<std::size_t>(base_index)];
-          const int bx0 = std::max(0, static_cast<int>(std::lround(kChargenPreviewX * scale)));
-          const int by0 = std::max(0, static_cast<int>(std::lround(kChargenPreviewY * scale)));
-          const int bx1 = std::min(w, static_cast<int>(std::lround(
-                                             (kChargenPreviewX + kChargenPreviewWidth) * scale)));
-          const int by1 = std::min(h, static_cast<int>(std::lround(
-                                             (kChargenPreviewY + kChargenPreviewHeight) * scale)));
-          for (int y = by0; y < by1; ++y) {
-            const int ly = std::clamp(static_cast<int>(std::floor((y + 0.5) / scale)), 0, 767);
-            for (int x = bx0; x < bx1; ++x) {
-              const int lx = std::clamp(static_cast<int>(std::floor((x + 0.5) / scale)), 0, 1023);
-              if (mask[static_cast<std::size_t>(ly * 1024 + lx)] != 0U) {
-                rgba[static_cast<std::size_t>(y * w + x) * 4U + 3U] = 0U;
-              }
-            }
-          }
-        }
-      }
+      // Direct overlay callers get the preview in the left field; the shell
+      // composite (compose_frame / GPU quads) composites it separately so the
+      // stage can fill the full window.
+      d.blit(body_preview, 0.0, 0.0, static_cast<double>(kChargenPanelLeft),
+             kChargenStageHeight);
     }
     draw_header(d);
     switch (screen) {
@@ -4093,49 +4072,71 @@ void ChargenMenu::compose_frame(std::vector<std::uint8_t>& rgba, int width, int 
   if (!(scale > 0.0)) {
     scale = 1.0;
   }
-  const int stage_w = std::max(1, static_cast<int>(std::lround(1024.0 * scale)));
-  const int stage_h = std::max(1, static_cast<int>(std::lround(768.0 * scale)));
-  const int origin_x = static_cast<int>(std::lround((width - stage_w) / 2.0));
-  const int origin_y = static_cast<int>(std::lround((height - stage_h) / 2.0));
+  const int stage_w =
+      std::max(1, static_cast<int>(std::lround(kChargenStageWidth * scale)));
+  const int stage_h =
+      std::max(1, static_cast<int>(std::lround(kChargenStageHeight * scale)));
+  // Right-anchored, height-filled stage: no windowboxing at any aspect ratio.
+  const int origin_x = width - stage_w;
+  const int origin_y = height - stage_h;
+  const int panel_edge = origin_x + static_cast<int>(std::lround(kChargenPanelLeft * scale));
+  if (impl_->body_preview.valid() && panel_edge > 0) {
+    // Live 3D preview fills the whole left field up to the baked panel edge.
+    Draw preview_draw(rgba, width, height, 1.0);
+    preview_draw.blit(impl_->body_preview, 0.0, 0.0, static_cast<double>(panel_edge),
+                      static_cast<double>(height));
+  }
+  const int base_index = static_cast<int>(impl_->screen);
   const auto* base = base_texture(impl_->screen);
-  if (base != nullptr && base->width > 0 && base->height > 0) {
-    for (int y = 0; y < stage_h; ++y) {
-      const int dy = origin_y + y;
-      if (dy < 0 || dy >= height) {
-        continue;
-      }
-      const double vy = (y + 0.5) / scale - 0.5;
-      const int sy0 = std::clamp(static_cast<int>(std::floor(vy)), 0, base->height - 1);
-      const int sy1 = std::clamp(sy0 + 1, 0, base->height - 1);
-      const double fy = std::clamp(vy - std::floor(vy), 0.0, 1.0);
-      for (int x = 0; x < stage_w; ++x) {
-        const int dx = origin_x + x;
-        if (dx < 0 || dx >= width) {
-          continue;
+  if (base != nullptr && base_index >= 0 && base_index < 5) {
+    impl_->ensure_chrome(base_index);
+    if (impl_->chrome_ready[static_cast<std::size_t>(base_index)]) {
+      const auto& tex = impl_->chrome_bases[static_cast<std::size_t>(base_index)];
+      if (tex.width > 0 && tex.height > 0) {
+        const int dx0 = std::max(0, origin_x);
+        const int dx1 = std::min(width, origin_x + stage_w);
+        const int dy0 = std::max(0, origin_y);
+        const int dy1 = std::min(height, origin_y + stage_h);
+        for (int y = dy0; y < dy1; ++y) {
+          const double vy = (y - origin_y + 0.5) / scale - 0.5;
+          const int sy0 = std::clamp(static_cast<int>(std::floor(vy)), 0, tex.height - 1);
+          const int sy1 = std::clamp(sy0 + 1, 0, tex.height - 1);
+          const double fy = std::clamp(vy - std::floor(vy), 0.0, 1.0);
+          for (int x = dx0; x < dx1; ++x) {
+            const double vx = (x - origin_x + 0.5) / scale - 0.5;
+            const int sx0 = std::clamp(static_cast<int>(std::floor(vx)), 0, tex.width - 1);
+            const int sx1 = std::clamp(sx0 + 1, 0, tex.width - 1);
+            const double fx = std::clamp(vx - std::floor(vx), 0.0, 1.0);
+            const auto sample = [&](int sx, int sy, int channel) {
+              return static_cast<double>(
+                  tex.rgba[static_cast<std::size_t>((sy * tex.width + sx) * 4 + channel)]);
+            };
+            double channels[4] = {0.0, 0.0, 0.0, 0.0};
+            for (int channel = 0; channel < 4; ++channel) {
+              const double top = sample(sx0, sy0, channel) * (1.0 - fx) +
+                                 sample(sx1, sy0, channel) * fx;
+              const double bottom = sample(sx0, sy1, channel) * (1.0 - fx) +
+                                    sample(sx1, sy1, channel) * fx;
+              channels[channel] = top * (1.0 - fy) + bottom * fy;
+            }
+            const double a = channels[3] / 255.0;
+            if (a <= 0.0) {
+              continue;
+            }
+            auto* dst = &rgba[static_cast<std::size_t>((y * width + x) * 4)];
+            for (int channel = 0; channel < 3; ++channel) {
+              dst[channel] = static_cast<std::uint8_t>(
+                  std::lround(std::clamp(channels[channel] * a + dst[channel] * (1.0 - a), 0.0,
+                                         255.0)));
+            }
+            dst[3] = 255;
+          }
         }
-        const double vx = (x + 0.5) / scale - 0.5;
-        const int sx0 = std::clamp(static_cast<int>(std::floor(vx)), 0, base->width - 1);
-        const int sx1 = std::clamp(sx0 + 1, 0, base->width - 1);
-        const double fx = std::clamp(vx - std::floor(vx), 0.0, 1.0);
-        const auto sample = [&](int sx, int sy, int channel) {
-          return static_cast<double>(
-              base->rgba[static_cast<std::size_t>((sy * base->width + sx) * 4 + channel)]);
-        };
-        auto* dst = &rgba[static_cast<std::size_t>((dy * width + dx) * 4)];
-        for (int channel = 0; channel < 3; ++channel) {
-          const double top = sample(sx0, sy0, channel) * (1.0 - fx) +
-                             sample(sx1, sy0, channel) * fx;
-          const double bottom = sample(sx0, sy1, channel) * (1.0 - fx) +
-                                sample(sx1, sy1, channel) * fx;
-          dst[channel] = static_cast<std::uint8_t>(
-              std::lround(std::clamp(top * (1.0 - fy) + bottom * fy, 0.0, 255.0)));
-        }
-        dst[3] = 255;
       }
     }
   }
   std::vector<std::uint8_t> overlay(static_cast<std::size_t>(stage_w) * stage_h * 4, 0);
-  render_overlay(overlay, stage_w, stage_h, scale);
+  render_overlay(overlay, stage_w, stage_h, scale, false);
   for (int y = 0; y < stage_h; ++y) {
     const int dy = origin_y + y;
     if (dy < 0 || dy >= height) {
@@ -4161,12 +4162,12 @@ void ChargenMenu::compose_frame(std::vector<std::uint8_t>& rgba, int width, int 
 
 ChargenStageMap chargen_stage_map(int window_width, int window_height) {
   ChargenStageMap map;
-  map.scale = std::min(window_width / 1920.0, window_height / 1080.0);
+  map.scale = window_height / kChargenStageHeight;
   if (!(map.scale > 0.0)) {
     map.scale = 1.0;
   }
-  map.origin_x = (window_width - 1024.0 * map.scale) / 2.0;
-  map.origin_y = (window_height - 768.0 * map.scale) / 2.0;
+  map.origin_x = window_width - kChargenStageWidth * map.scale;
+  map.origin_y = 0.0;
   map.width = window_width;
   map.height = window_height;
   return map;

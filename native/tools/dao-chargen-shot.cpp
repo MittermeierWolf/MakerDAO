@@ -84,6 +84,17 @@ int main(int argc, char** argv) {
   }
   const std::filesystem::path root = argv[1];
   const std::filesystem::path out_dir = argv[2];
+  int shot_width = 1024;
+  int shot_height = 768;
+  if (const char* window_env = std::getenv("DAO_CHARGEN_WINDOW"); window_env != nullptr) {
+    int parsed_w = 0;
+    int parsed_h = 0;
+    if (std::sscanf(window_env, "%dx%d", &parsed_w, &parsed_h) == 2 && parsed_w > 0 &&
+        parsed_h > 0) {
+      shot_width = parsed_w;
+      shot_height = parsed_h;
+    }
+  }
   const std::filesystem::path art_dir =
       argc >= 4 ? std::filesystem::path(argv[3]) : (root / ".." / "menu");
   std::filesystem::create_directories(out_dir);
@@ -308,8 +319,13 @@ int main(int argc, char** argv) {
         preview_orbit = std::strtod(yaw_env, nullptr);
       }
       const bool chargen_bust = menu.screen() == dao::ui::ChargenScreen::Appearance;
-      const int preview_width = dao::ui::kChargenPreviewWidth;
-      const int preview_height = dao::ui::kChargenPreviewHeight;
+      const double shot_scale =
+          static_cast<double>(shot_height) / dao::ui::kChargenStageHeight;
+      const int preview_width = std::max(
+          1, static_cast<int>(std::lround(
+                 static_cast<double>(shot_width) -
+                 (dao::ui::kChargenStageWidth - dao::ui::kChargenPanelLeft) * shot_scale)));
+      const int preview_height = shot_height;
       const bool preview_ok =
           chargen_stage.ready() &&
           chargen_stage.render(parts, preview_width, preview_height, chargen_bust, preview_orbit,
@@ -346,11 +362,12 @@ int main(int argc, char** argv) {
     refresh_portrait();
 #endif
     std::vector<std::uint8_t> frame;
-    menu.compose_frame(frame, 1024, 768, 1.0);
+    menu.compose_frame(frame, shot_width, shot_height,
+                       static_cast<double>(shot_height) / dao::ui::kChargenStageHeight);
     char filename[256];
     std::snprintf(filename, sizeof(filename), "%s/%02d_%s.bmp", out_dir.string().c_str(),
                   shot_index++, name);
-    write_bmp(filename, 1024, 768, frame);
+    write_bmp(filename, shot_width, shot_height, frame);
     std::printf("wrote %s\n", filename);
   };
 

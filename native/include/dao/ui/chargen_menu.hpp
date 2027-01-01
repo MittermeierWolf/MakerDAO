@@ -12,13 +12,13 @@
 #include "dao/render/render.hpp"
 
 namespace dao::ui {
-/// Live 3D stage preview rect in logical 1024x768 stage coordinates. Covers
-/// the flat left field up to the baked UI panel edge (chrome is drawn over it
-/// from the baked base layer, matching the retail chargen viewport).
-inline constexpr int kChargenPreviewX = 0;
-inline constexpr int kChargenPreviewY = 0;
-inline constexpr int kChargenPreviewWidth = 490;
-inline constexpr int kChargenPreviewHeight = 768;
+/// Logical 1024x768 chargen stage. At runtime the stage is scaled by window
+/// height and anchored to the right edge so the right UI panel fills the
+/// window height; the live 3D preview fills the full remaining left field up
+/// to the baked panel edge (logical x = kChargenPanelLeft), matching retail.
+inline constexpr double kChargenStageWidth = 1024.0;
+inline constexpr double kChargenStageHeight = 768.0;
+inline constexpr int kChargenPanelLeft = 492;
 
 /// The five Scaleform scenes of chargen.gfx, in flow order.
 enum class ChargenScreen : int {
@@ -346,8 +346,9 @@ class ChargenMenu {
   std::unique_ptr<Impl> impl_;
 };
 
-/// Stage scaling used by the shell for the chargen UI (same as Options):
-/// 1024x768 logical stage centred inside the window at 1080p scale.
+/// Stage scaling used by the shell for the chargen UI: the 1024x768 logical
+/// stage is scaled by window height and anchored to the right edge (the right
+/// UI panel fills the window height; the 3D stage fills the left remainder).
 struct ChargenStageMap {
   double scale = 1.0;
   double origin_x = 0.0;
