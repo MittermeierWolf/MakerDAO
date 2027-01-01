@@ -347,7 +347,8 @@ class Draw {
   }
 
   void text(const FontFace& face, std::string_view value, double x, double baseline,
-            const std::uint8_t colour[4], int align = 0, double alpha = 1.0) {
+            const std::uint8_t colour[4], int align = 0, double alpha = 1.0,
+            const Rect* clip = nullptr) {
     const int width = face.text_width(value);
     int pen_x = px(x);
     if (align == 1) {
@@ -370,6 +371,9 @@ class Draw {
             const int sx = metric.x + gx;
             const int sy = metric.y + gy;
             if (sx < 0 || sy < 0 || sx >= atlas.width || sy >= atlas.height) {
+              continue;
+            }
+            if (clip != nullptr && !point_in_clip(left + gx, top + gy, *clip)) {
               continue;
             }
             const auto* p = &atlas.rgba[static_cast<std::size_t>((sy * atlas.width + sx) * 4)];
@@ -1874,7 +1878,7 @@ struct ChargenMenu::Impl {
 
   void bump() { ++revision; }
 
-  [[nodiscard]] int background_count() const { return static_cast<int>(visible_backgrounds().size()); }
+  [[nodiscard]] int background_count() const { return static_cast<int>(data.backgrounds.size()); }
   [[nodiscard]] int class_count() const { return static_cast<int>(data.classes.size()); }
   [[nodiscard]] int race_count() const { return static_cast<int>(data.races.size()); }
   [[nodiscard]] int gender_count() const { return static_cast<int>(data.genders.size()); }
@@ -1887,8 +1891,13 @@ struct ChargenMenu::Impl {
   }
 
   [[nodiscard]] bool background_button_visible(int index) const {
-    const auto list = visible_backgrounds();
-    return index >= 0 && index < static_cast<int>(list.size());
+    return index >= 0 && index < static_cast<int>(data.backgrounds.size());
+  }
+  [[nodiscard]] bool background_button_enabled(int index) const {
+    if (index < 0 || index >= static_cast<int>(data.backgrounds.size()) || class_id() == 0) {
+      return false;
+    }
+    return data.backgrounds[static_cast<std::size_t>(index)].valid_for(race_id(), class_id());
   }
 
   [[nodiscard]] std::string default_name_string() const {
@@ -1957,6 +1966,9 @@ struct ChargenMenu::Impl {
       return;
     }
     screen = static_cast<ChargenScreen>(static_cast<int>(screen) - 1);
+    if (screen == ChargenScreen::RaceGender) {
+      race_gender_scroll_ = 0;
+    }
     ability_scroll = 0;
     ability_user_selected = false;
     selected_ability_id = 0;
@@ -2203,6 +2215,9 @@ struct ChargenMenu::Impl {
         }
         for (int i = 0; i < count; ++i) {
           if (row == 2 && !class_button_visible(i)) {
+            continue;
+          }
+          if (row == 3 && !background_button_enabled(i)) {
             continue;
           }
           const Rect r{kIconX0 + i * kIconStep - 3.0, kRowIconY[row] - 3.0, 62.0, 62.0};
@@ -2591,6 +2606,30 @@ struct ChargenMenu::Impl {
     if (!ready()) {
       return;
     }
+    if (screen == ChargenScreen::RaceGender && !difficulty_open) {
+      const Rect scroll_bar{kDescriptionScrollTrackX - 10.0, kDescriptionScrollTrackTop, 20.0,
+                            kDescriptionScrollTrackHeight};
+      if (scroll_bar.contains(sx, sy)) {
+        const int max_scroll = description_scroll_max();
+        if (max_scroll > 0) {
+          int next = 0;
+          if (sy <= kDescriptionScrollTrackTop + 8.0) {
+            next = 0;
+          } else if (sy >= kDescriptionScrollTrackTop + kDescriptionScrollTrackHeight - 8.0) {
+            next = max_scroll;
+          } else {
+            const double t = std::clamp(
+                (sy - kDescriptionScrollTrackTop) / kDescriptionScrollTrackHeight, 0.0, 1.0);
+            next = std::clamp(static_cast<int>(std::lround(t * max_scroll)), 0, max_scroll);
+          }
+          if (next != race_gender_scroll_) {
+            race_gender_scroll_ = next;
+            bump();
+          }
+        }
+        return;
+      }
+    }
     const ChargenHit hit = hit_test(sx, sy);
     // Background row is hover-dependent (an earlier check above used hover to
     // gate Previous); compute directly instead.
@@ -2631,14 +2670,19 @@ struct ChargenMenu::Impl {
         set_description_for_race();
         break;
       case ChargenHitType::Class:
-        choose_class_index(hit.index);
-        set_description_for_class();
+        if (hit.index >= 0 && hit.index < static_cast<int>(data.classes.size()) &&
+            class_available_for_race(data.classes[static_cast<std::size_t>(hit.index)].id,
+                                     race_id())) {
+          choose_class_index(hit.index);
+          set_description_for_class();
+        }
         break;
       case ChargenHitType::Background:
-        if (class_id() != 0) {
-          const auto list = visible_backgrounds();
-          if (hit.index >= 0 && hit.index < static_cast<int>(list.size())) {
-            choose_background_by_id(list[static_cast<std::size_t>(hit.index)]->id);
+        if (class_id() != 0 && hit.index >= 0 &&
+            hit.index < static_cast<int>(data.backgrounds.size())) {
+          const auto& chosen = data.backgrounds[static_cast<std::size_t>(hit.index)];
+          if (chosen.valid_for(race_id(), class_id())) {
+            choose_background_by_id(chosen.id);
             set_description_for_background();
           }
         }
@@ -2989,7 +3033,6 @@ struct ChargenMenu::Impl {
   }
 
   void draw_race_gender(Draw& d) const {
-    const auto& strings = data.strings;
     static constexpr const char* kHeaders[4] = {"Gender", "Race", "Class", "Background"};
     static constexpr double kRowHeaderY[4] = {80.0, 183.0, 286.0, 389.0};
     const FontFace& label_face = title_face(14, last_scale);
@@ -3015,7 +3058,6 @@ struct ChargenMenu::Impl {
     }
     // icon columns
     const int counts[4] = {gender_count(), race_count(), class_count(), background_count()};
-    const auto bg_list = visible_backgrounds();
     for (int row = 0; row < 4; ++row) {
       for (int i = 0; i < counts[row]; ++i) {
         std::string icon;
@@ -3052,49 +3094,145 @@ struct ChargenMenu::Impl {
             break;
           }
           default: {
-            if (i >= static_cast<int>(bg_list.size())) {
+            if (i >= static_cast<int>(data.backgrounds.size())) {
               continue;
             }
-            const auto* bg = bg_list[static_cast<std::size_t>(i)];
+            const auto& bg = data.backgrounds[static_cast<std::size_t>(i)];
             const int r = race_id();
-            icon = r >= 1 && r <= 3 ? bg->icon[static_cast<std::size_t>(r)] : "";
-            selected = bg->id == background_id;
-            disabled = class_id() == 0;
+            icon = r >= 1 && r <= 3 ? bg.icon[static_cast<std::size_t>(r)] : "";
+            selected = bg.id == background_id;
+            disabled = !background_button_enabled(i);
             break;
           }
-        }
-        if (disabled && row == 2 && !class_button_visible(i)) {
-          continue;
         }
         draw_option_button(d, row, i, icon, selected, disabled);
       }
     }
     // Description box: heading (the most recent selection) and body.
-    std::string heading;
-    std::string body;
     // Which description? The engine tracks the last selected option across the
     // four rows (defaulting to the gender when nothing else is chosen).
-    if (!race_gender_description_.empty()) {
-      body = race_gender_description_;
-      heading = race_gender_heading_;
-    }
+    std::string heading = race_gender_heading_;
     if (heading.empty()) {
       heading = gender() != nullptr ? gender()->name : "";
-    }
-    if (body.empty()) {
-      body = race_gender_gender_description();
     }
     const FontFace& header_face = title_face(14, last_scale);
     d.text(header_face, heading, 501.0, 520.0, kGold, 0);
     const FontFace& body_face_ref = body_face(14, last_scale);
-    draw_text_wrapped_px(d, body_face_ref, body, 516.0, 547.0 + body_face_ref.ascent(), 430.0,
-                         19.0, kCream);
+    const auto description_lines =
+        layout_description_lines(body_face_ref, race_gender_description_body());
+    const double first_baseline = 547.0 + body_face_ref.ascent();
+    const int max_scroll = description_scroll_max();
+    const int scroll = std::clamp(race_gender_scroll_, 0, max_scroll);
+    const Rect clip{500.0, kDescriptionViewportTop, 480.0,
+                    kDescriptionViewportBottom - kDescriptionViewportTop};
+    for (const auto& line : description_lines) {
+      d.text(body_face_ref, line.text, kDescriptionX,
+             first_baseline + line.offset - static_cast<double>(scroll), kCream, 0, 1.0, &clip);
+    }
+    if (max_scroll > 0) {
+      const std::uint8_t track_colour[4] = {42, 36, 26, 230};
+      const std::uint8_t thumb_colour[4] = {150, 140, 112, 255};
+      const std::uint8_t thumb_edge[4] = {220, 206, 170, 255};
+      const double cx = kDescriptionScrollTrackX;
+      const double track_y = kDescriptionScrollTrackTop;
+      const double track_h = kDescriptionScrollTrackHeight;
+      d.fill_rect(cx - 3.0, track_y, 6.0, track_h, track_colour);
+      d.diamond(cx, track_y, 5.0, 6.0, track_colour);
+      d.diamond(cx, track_y + track_h, 5.0, 6.0, track_colour);
+      const double content_top = 547.0;
+      const double content_bottom =
+          first_baseline + (description_lines.empty() ? 0.0 : description_lines.back().offset) +
+          kDescriptionLineHeight;
+      const double visible =
+          std::clamp((kDescriptionViewportBottom - kDescriptionViewportTop) /
+                         std::max(1.0, content_bottom - content_top),
+                     0.12, 1.0);
+      const double thumb_h = std::max(18.0, track_h * visible);
+      const double thumb_y =
+          track_y + (track_h - thumb_h) * (static_cast<double>(scroll) / max_scroll);
+      d.fill_rect(cx - 5.0, thumb_y, 10.0, thumb_h, thumb_colour);
+      d.stroke_rect(cx - 5.0, thumb_y, 10.0, thumb_h, thumb_edge, 1.5);
+    }
   }
 
   // The currently displayed RaceGender description (set when the player
   // clicks an option; starts with Gender/Male).
   std::string race_gender_heading_;
   std::string race_gender_description_;
+  int race_gender_scroll_ = 0;
+
+  // RaceGender description viewport and scrollbar (retail
+  // scrolling_description_mc sits above the footer tray; text is clipped and
+  // longer descriptions scroll instead of overlapping Previous/Next).
+  static constexpr double kDescriptionX = 516.0;
+  static constexpr double kDescriptionWidth = 430.0;
+  static constexpr double kDescriptionLineHeight = 19.0;
+  static constexpr double kDescriptionViewportTop = 538.0;
+  static constexpr double kDescriptionViewportBottom = 688.0;
+  static constexpr double kDescriptionScrollTrackX = 964.0;
+  static constexpr double kDescriptionScrollTrackTop = 538.0;
+  static constexpr double kDescriptionScrollTrackHeight = 150.0;
+
+  struct DescriptionLine {
+    std::string text;
+    double offset = 0.0;
+  };
+
+  [[nodiscard]] std::string race_gender_description_body() const {
+    if (!race_gender_description_.empty()) {
+      return race_gender_description_;
+    }
+    return race_gender_gender_description();
+  }
+
+  [[nodiscard]] std::vector<DescriptionLine> layout_description_lines(
+      const FontFace& face, std::string_view text) const {
+    std::vector<DescriptionLine> lines;
+    double offset = 0.0;
+    const auto paragraphs = split_paragraphs(text);
+    for (const auto& paragraph : paragraphs) {
+      if (paragraph.empty()) {
+        offset += kDescriptionLineHeight * 0.6;
+        continue;
+      }
+      const auto wrapped = wrap_text(
+          face, paragraph,
+          static_cast<int>(std::lround(kDescriptionWidth * last_scale)));
+      for (const auto& line : wrapped) {
+        lines.push_back(DescriptionLine{line, offset});
+        offset += kDescriptionLineHeight;
+      }
+      offset += kDescriptionLineHeight * 0.35;
+    }
+    return lines;
+  }
+
+  [[nodiscard]] int description_scroll_max() const {
+    if (screen != ChargenScreen::RaceGender || !has_data) {
+      return 0;
+    }
+    const FontFace& face = body_face(14, last_scale);
+    const auto lines = layout_description_lines(face, race_gender_description_body());
+    if (lines.empty()) {
+      return 0;
+    }
+    const double first_baseline = 547.0 + face.ascent();
+    const double last_baseline = first_baseline + lines.back().offset;
+    const double bottom_limit = kDescriptionViewportBottom - 4.0;
+    return std::max(0, static_cast<int>(std::ceil(last_baseline - bottom_limit)));
+  }
+
+  void scroll_description(int delta) {
+    const int max_scroll = description_scroll_max();
+    if (max_scroll <= 0) {
+      return;
+    }
+    const int next = std::clamp(race_gender_scroll_ + delta, 0, max_scroll);
+    if (next != race_gender_scroll_) {
+      race_gender_scroll_ = next;
+      bump();
+    }
+  }
 
   [[nodiscard]] std::string race_gender_gender_description() const {
     if (gender() != nullptr && gender()->id == 2) {
@@ -3108,10 +3246,12 @@ struct ChargenMenu::Impl {
   }
 
   void set_description_for_gender() {
+    race_gender_scroll_ = 0;
     race_gender_heading_ = gender() != nullptr ? gender()->name : "";
     race_gender_description_ = race_gender_gender_description();
   }
   void set_description_for_race() {
+    race_gender_scroll_ = 0;
     if (race() == nullptr) {
       return;
     }
@@ -3119,6 +3259,7 @@ struct ChargenMenu::Impl {
     race_gender_description_ = race()->description;
   }
   void set_description_for_class() {
+    race_gender_scroll_ = 0;
     if (class_info() == nullptr) {
       return;
     }
@@ -3126,6 +3267,7 @@ struct ChargenMenu::Impl {
     race_gender_description_ = class_info()->description;
   }
   void set_description_for_background() {
+    race_gender_scroll_ = 0;
     if (background() == nullptr) {
       return;
     }
@@ -3798,6 +3940,7 @@ void ChargenMenu::reset() {
   s.back_pending = false;
   s.race_gender_heading_.clear();
   s.race_gender_description_.clear();
+  s.race_gender_scroll_ = 0;
   if (s.has_data) {
     s.refresh_name_default();
     s.set_description_for_gender();
@@ -3812,6 +3955,26 @@ int ChargenMenu::selected_gender() const { return impl_->gender_id(); }
 int ChargenMenu::selected_race() const { return impl_->race_id(); }
 int ChargenMenu::selected_class() const { return impl_->class_id(); }
 int ChargenMenu::selected_background() const { return impl_->background_id; }
+bool ChargenMenu::class_choice_enabled(int class_id) const {
+  for (const auto& cls : impl_->data.classes) {
+    if (cls.id == class_id) {
+      return impl_->class_available_for_race(class_id, impl_->race_id());
+    }
+  }
+  return false;
+}
+bool ChargenMenu::background_choice_enabled(int background_id) const {
+  for (const auto& bg : impl_->data.backgrounds) {
+    if (bg.id == background_id) {
+      return impl_->class_id() != 0 && bg.valid_for(impl_->race_id(), impl_->class_id());
+    }
+  }
+  return false;
+}
+int ChargenMenu::race_gender_description_scroll() const { return impl_->race_gender_scroll_; }
+int ChargenMenu::race_gender_description_scroll_max() const {
+  return impl_->description_scroll_max();
+}
 std::string ChargenMenu::character_name() const { return impl_->default_name_string(); }
 int ChargenMenu::difficulty_id() const { return impl_->difficulty_id; }
 bool ChargenMenu::difficulty_open() const { return impl_->difficulty_open; }
@@ -3965,6 +4128,10 @@ void ChargenMenu::key_right() {
   }
 }
 void ChargenMenu::key_up() {
+  if (impl_->screen == ChargenScreen::RaceGender) {
+    impl_->scroll_description(-static_cast<int>(Impl::kDescriptionLineHeight * 3.0));
+    return;
+  }
   if (impl_->screen == ChargenScreen::Appearance) {
     impl_->appearance_group = (impl_->appearance_group + 9) % 10;
     impl_->bump();
@@ -3976,6 +4143,10 @@ void ChargenMenu::key_up() {
   }
 }
 void ChargenMenu::key_down() {
+  if (impl_->screen == ChargenScreen::RaceGender) {
+    impl_->scroll_description(static_cast<int>(Impl::kDescriptionLineHeight * 3.0));
+    return;
+  }
   if (impl_->screen == ChargenScreen::Appearance) {
     impl_->appearance_group = (impl_->appearance_group + 1) % 10;
     impl_->bump();

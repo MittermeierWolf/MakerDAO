@@ -254,6 +254,14 @@ class ChargenMenu {
   [[nodiscard]] int selected_race() const;
   [[nodiscard]] int selected_class() const;
   [[nodiscard]] int selected_background() const;
+  /// True when a race/class pair is selectable (disabled icons stay visible
+  /// greyed out in the RaceGender rows).
+  [[nodiscard]] bool class_choice_enabled(int class_id) const;
+  /// True when a background id is selectable for the current race/class.
+  [[nodiscard]] bool background_choice_enabled(int background_id) const;
+  /// RaceGender description scroll offset / maximum (stage pixels).
+  [[nodiscard]] int race_gender_description_scroll() const;
+  [[nodiscard]] int race_gender_description_scroll_max() const;
   [[nodiscard]] std::string character_name() const;
   [[nodiscard]] int difficulty_id() const;
   [[nodiscard]] bool difficulty_open() const;

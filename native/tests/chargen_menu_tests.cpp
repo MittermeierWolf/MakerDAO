@@ -1044,6 +1044,85 @@ void test_mage_uses_spells() {
   CHECK(groups[1].cells.front().available);
 }
 
+void test_race_gender_disabled_options_and_description_scroll() {
+  ChargenData data = make_data();
+  std::string long_description;
+  for (int line = 0; line < 30; ++line) {
+    long_description +=
+        "A lengthy explanation of the class and its many specializations in Ferelden. ";
+  }
+  data.classes[1].description = long_description;
+  ChargenMenu menu;
+  menu.set_data(std::move(data));
+  menu.reset();
+
+  // Human: all three classes are selectable; invalid backgrounds are disabled
+  // for the current class but remain present in the data.
+  CHECK(menu.class_choice_enabled(1));
+  CHECK(menu.class_choice_enabled(2));
+  CHECK(menu.class_choice_enabled(3));
+  click_race_icon(menu, 2, 1);  // human mage
+  CHECK(menu.selected_class() == 2);
+  CHECK(!menu.background_choice_enabled(1));  // Dalish is elf-only
+  CHECK(!menu.background_choice_enabled(2));  // Commoner is dwarf-only
+  CHECK(!menu.background_choice_enabled(3));  // City is elf-only
+  CHECK(menu.background_choice_enabled(4));   // Magi (selected)
+  CHECK(!menu.background_choice_enabled(5));  // Noble is not a mage origin
+
+  // Long class description is bounded and scrollable, starting at the top.
+  CHECK(menu.race_gender_description_scroll() == 0);
+  const int max_scroll = menu.race_gender_description_scroll_max();
+  CHECK(max_scroll > 57);
+  menu.key_down();
+  CHECK(menu.race_gender_description_scroll() == 57);
+  menu.key_up();
+  CHECK(menu.race_gender_description_scroll() == 0);
+  // Clicking the scrollbar track at the bottom jumps to the end.
+  menu.click(964.0, 684.0);
+  CHECK(menu.race_gender_description_scroll() == max_scroll);
+  menu.click(964.0, 540.0);
+  CHECK(menu.race_gender_description_scroll() == 0);
+
+  // Dwarf cannot be a mage: Mage stays listed but disabled; clicking it does
+  // nothing and does not replace the current description.
+  click_race_icon(menu, 1, 2);
+  CHECK(menu.selected_race() == 1);
+  CHECK(menu.selected_class() == 0);
+  CHECK(menu.class_choice_enabled(1));
+  CHECK(!menu.class_choice_enabled(2));
+  CHECK(menu.class_choice_enabled(3));
+  CHECK(!menu.background_choice_enabled(1));
+  CHECK(!menu.background_choice_enabled(2));
+  const auto revision_before = menu.revision();
+  click_race_icon(menu, 2, 1);  // disabled mage
+  CHECK(menu.selected_class() == 0);
+  CHECK(menu.revision() == revision_before);
+  // Warrior enables only the two dwarf origins (Commoner auto-selected).
+  click_race_icon(menu, 2, 0);
+  CHECK(menu.selected_class() == 1);
+  CHECK(menu.selected_background() == 2);
+  CHECK(!menu.background_choice_enabled(1));
+  CHECK(menu.background_choice_enabled(2));
+  CHECK(!menu.background_choice_enabled(3));
+  CHECK(!menu.background_choice_enabled(4));
+  CHECK(menu.background_choice_enabled(5));
+  const auto before_disabled_bg = menu.revision();
+  click_race_icon(menu, 3, 0);  // disabled Dalish
+  CHECK(menu.selected_background() == 2);
+  CHECK(menu.revision() == before_disabled_bg);
+
+  // Selecting a short-description class resets scrolling and removes overflow.
+  click_race_icon(menu, 1, 0);  // human
+  click_race_icon(menu, 2, 1);  // human mage -> long description again
+  CHECK(menu.race_gender_description_scroll_max() > 0);
+  menu.click(964.0, 684.0);
+  CHECK(menu.race_gender_description_scroll() > 0);
+  click_race_icon(menu, 2, 2);  // rogue (short description)
+  CHECK(menu.selected_class() == 3);
+  CHECK(menu.race_gender_description_scroll() == 0);
+  CHECK(menu.race_gender_description_scroll_max() == 0);
+}
+
 }  // namespace
 
 int main() {
@@ -1064,5 +1143,7 @@ int main() {
                          {"appearance-mouth-sliders", test_appearance_mouth_sliders},
                          {"appearance-jaw-sliders", test_appearance_jaw_sliders},
                          {"appearance-neck-sliders", test_appearance_neck_sliders},
-                         {"mage-spells", test_mage_uses_spells}});
+                         {"mage-spells", test_mage_uses_spells},
+                         {"race-gender-disabled-scroll",
+                          test_race_gender_disabled_options_and_description_scroll}});
 }

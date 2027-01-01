@@ -1190,6 +1190,18 @@ elf male warrior (face, neck and upper arms all darken together); ctest 56/56,
 pytest 529/20 skipped. Details in
 `docs/native/phase-174-chargen-body-skin-tint.md`.
 
+## Phase 175 — Greyed RaceGender options and scrollable class description
+
+RaceGender now shows every class and origin slot; invalid options for the
+selected race/class stay visible but greyed/disabled and are non-clickable
+(user-requested deviation from retail's hiding). Long descriptions (Mage) are
+clipped to a viewport above the footer with a vertical scrollbar (wheel, track
+click, resets to top on new selection) so text no longer overlaps
+Previous/Next. New chargen-menu subtest covers disabled class/origin state and
+description scrolling; live Xvfb screenshots verified. ctest 56/56, pytest
+529/20 skipped. Details in
+`docs/native/phase-175-chargen-disabled-rows-and-description-scroll.md`.
+
 ## Next Move
 
 1. Real combat follow-up (phases 94/95 targeting, hover glow, 1-point contact,
