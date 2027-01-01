@@ -124,6 +124,13 @@ constexpr std::uint32_t kCreatureStats = 16209;
 constexpr std::uint32_t kPlayerSpellList = 16305;
 constexpr std::uint32_t kPlayerTalentList = 16306;
 constexpr std::uint32_t kPlayerSkillList = 16307;
+constexpr std::uint32_t kPlayerPortraitPitch = 16332;
+constexpr std::uint32_t kPlayerPortraitYaw = 16333;
+constexpr std::uint32_t kPlayerPortraitBackground = 16334;
+constexpr std::uint32_t kPlayerPortraitExpression = 16335;
+constexpr std::uint32_t kPlayerPortraitDistance = 16336;
+constexpr std::uint32_t kPlayerPortraitHorizontal = 16337;
+constexpr std::uint32_t kPlayerPortraitVertical = 16338;
 constexpr std::uint32_t kCreatureStatPropertyList = 16350;
 constexpr std::uint32_t kCreatureStatPropertyBase = 16300;
 constexpr std::uint32_t kCreatureStatPropertyModifier = 16301;
@@ -472,6 +479,20 @@ SavedPlayer parse_player(const gff4::Struct4& root) {
   if (player.skills.empty()) {
     player.skills = int_list(player_struct, kPlayerSkillList);
   }
+  player.portrait.pitch = static_cast<float>(
+      real_number(player_struct, kPlayerPortraitPitch, player.portrait.pitch));
+  player.portrait.yaw = static_cast<float>(
+      real_number(player_struct, kPlayerPortraitYaw, player.portrait.yaw));
+  player.portrait.background = static_cast<float>(
+      real_number(player_struct, kPlayerPortraitBackground, player.portrait.background));
+  player.portrait.expression = static_cast<float>(
+      real_number(player_struct, kPlayerPortraitExpression, player.portrait.expression));
+  player.portrait.distance = static_cast<float>(
+      real_number(player_struct, kPlayerPortraitDistance, player.portrait.distance));
+  player.portrait.horizontal = static_cast<float>(
+      real_number(player_struct, kPlayerPortraitHorizontal, player.portrait.horizontal));
+  player.portrait.vertical = static_cast<float>(
+      real_number(player_struct, kPlayerPortraitVertical, player.portrait.vertical));
   return player;
 }
 
@@ -1419,6 +1440,13 @@ std::vector<GffTemplateDef> save_templates() {
       raw_scalar(kPlayerSpellList, 4, gff4::kFlagList),
       raw_scalar(kPlayerTalentList, 4, gff4::kFlagList),
       raw_scalar(kPlayerSkillList, 4, gff4::kFlagList),
+      raw_scalar(kPlayerPortraitPitch, 8),
+      raw_scalar(kPlayerPortraitYaw, 8),
+      raw_scalar(kPlayerPortraitBackground, 8),
+      raw_scalar(kPlayerPortraitExpression, 8),
+      raw_scalar(kPlayerPortraitDistance, 8),
+      raw_scalar(kPlayerPortraitHorizontal, 8),
+      raw_scalar(kPlayerPortraitVertical, 8),
   };
   templates[17].raw = {
       raw_scalar(kAppearanceType, 5),
@@ -1686,6 +1714,13 @@ GffValue build_save_root_values(const SaveGame& save) {
       gv_set(player, kPlayerSpellList, int_items(save.player.spells));
       gv_set(player, kPlayerTalentList, int_items(save.player.talents));
       gv_set(player, kPlayerSkillList, int_items(save.player.skills));
+      gv_set(player, kPlayerPortraitPitch, gv_float(save.player.portrait.pitch));
+      gv_set(player, kPlayerPortraitYaw, gv_float(save.player.portrait.yaw));
+      gv_set(player, kPlayerPortraitBackground, gv_float(save.player.portrait.background));
+      gv_set(player, kPlayerPortraitExpression, gv_float(save.player.portrait.expression));
+      gv_set(player, kPlayerPortraitDistance, gv_float(save.player.portrait.distance));
+      gv_set(player, kPlayerPortraitHorizontal, gv_float(save.player.portrait.horizontal));
+      gv_set(player, kPlayerPortraitVertical, gv_float(save.player.portrait.vertical));
     }
     gv_set(player_section, kPlayerCharChar, std::move(player));
     gv_set(player_section, kPlayerMapZoom, gv_float(save.player.map_zoom));
@@ -2337,6 +2372,13 @@ std::vector<std::byte> patch_save_bytes(std::span<const std::byte> base, const S
   const auto* player_section = field_struct(&root, kPlayerChar);
   const auto* player_struct = field_struct(player_section, kPlayerCharChar);
   if (player_struct != nullptr) {
+    context.put_float(*player_struct, kPlayerPortraitPitch, save.player.portrait.pitch);
+    context.put_float(*player_struct, kPlayerPortraitYaw, save.player.portrait.yaw);
+    context.put_float(*player_struct, kPlayerPortraitBackground, save.player.portrait.background);
+    context.put_float(*player_struct, kPlayerPortraitExpression, save.player.portrait.expression);
+    context.put_float(*player_struct, kPlayerPortraitDistance, save.player.portrait.distance);
+    context.put_float(*player_struct, kPlayerPortraitHorizontal, save.player.portrait.horizontal);
+    context.put_float(*player_struct, kPlayerPortraitVertical, save.player.portrait.vertical);
     context.put_floats(*player_struct, kObjectPosition,
                        {save.player.position[0], save.player.position[1], save.player.position[2]},
                        3);
@@ -2763,6 +2805,16 @@ std::vector<std::string> SaveGame::canonical_lines() const {
   if (!player.spells.empty() || !player.talents.empty() || !player.skills.empty()) {
     lines.push_back(join_fields({"PLAYERABILITY", join_ints(player.spells),
                                  join_ints(player.talents), join_ints(player.skills)}));
+  }
+  if (!player.portrait.is_default()) {
+    const auto& portrait = player.portrait;
+    lines.push_back(join_fields({"PLAYERPORTRAIT", format_double(portrait.pitch),
+                                 format_double(portrait.yaw),
+                                 format_double(portrait.background),
+                                 format_double(portrait.expression),
+                                 format_double(portrait.distance),
+                                 format_double(portrait.horizontal),
+                                 format_double(portrait.vertical)}));
   }
   return lines;
 }

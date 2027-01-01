@@ -1,4 +1,5 @@
 #pragma once
+#include "dao/content/savegame.hpp"
 // CLI options for the area viewer.
 #include <map>
 #include "viewer/support.hpp"
@@ -167,6 +168,10 @@ struct ViewerOptions {
   // ``--hero-sound-set <res>`` carries the Appearance Voice choice into the
   // new-game save player sound set (e.g. ss_pc_mhuman_cocky).
   std::string hero_sound_set;
+  // ``--hero-portrait pitch,yaw,distance,horizontal,vertical,background,expression``
+  // carries the Appearance Portrait slider settings into the new-game save and
+  // the in-game HUD head portrait.
+  dao::content::SavedPortrait hero_portrait;
   // ``--talk`` starts the conversation with the nearest creature that has one, and
   // ``--talk-advance N`` steps through N lines; both exist so a conversation can be
   // verified in a still frame without a keyboard.

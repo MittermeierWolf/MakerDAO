@@ -2721,6 +2721,7 @@ bool ChargenMenu::take_selection(ChargenSelection& out) const {
   }
   out.morph = impl_->current_preset_name();
   out.sound_set = impl_->current_sound_set();
+  out.portrait = impl_->portrait_settings;
   return out.gender_id != 0 && out.race_id != 0 && out.class_id != 0 && out.background_id != 0;
 }
 void ChargenMenu::consume_start() { impl_->start_pending = false; }

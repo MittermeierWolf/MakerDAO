@@ -760,6 +760,23 @@ palette, expression not animated, settings not persisted to HUD/save yet) in
 `docs/native/phase-145-chargen-portrait-sliders.md` and
 `docs/reverse-engineering/phase-145-portrait-sliders.md`.
 
+## Phase 146 — Portrait settings in saves and HUD
+
+`SavedPortrait` (pitch/yaw/background/expression/distance/horizontal/vertical)
+reads save player-character fields 16332..16338, writes them in fresh saves,
+patches them in existing saves, and canonicalizes them as `PLAYERPORTRAIT` only
+when non-default. Chargen selection exports the Portrait group settings through
+`--hero-portrait`, `dao-area-view` restores them on load into a local
+`hero_portrait` + interactive context, the HUD party portrait passes them to
+`render_head_portrait` (backdrop enabled only when background != 1), and fresh
+saves snapshot them from the same source. New Python/native portrait round-trip
+and patch tests; save goldens updated (+112 bytes/save). Validation: clean build,
+ctest 55/55, pytest 527 passed/20 skipped, compare_savegame 1239/1239 matched +
+byte-identical, script_run 253/253, headless `--hero-portrait` logs the parsed
+values and loaded Aedan save loads traits as before. Details/facts/gaps in
+`docs/native/phase-146-chargen-portrait-save-persistence.md` and
+`docs/reverse-engineering/phase-146-portrait-save-persistence.md`.
+
 ## Next Move
 
 1. Real combat follow-up (phases 94/95 targeting, hover glow, 1-point contact,

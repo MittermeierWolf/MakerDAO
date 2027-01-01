@@ -191,12 +191,23 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
   std::optional<dao::content::SaveGame> loaded_save;
   std::optional<double> loaded_yaw;
   bool cut_hud_visible = cut_hud_requested || std::getenv("DAO_CUT_HUD") != nullptr;
+  dao::content::SavedPortrait hero_portrait = options.hero_portrait;
   RunPrepareState run_prepare_state{.options = options,
                                     .loaded_save = loaded_save,
                                     .loaded_yaw = loaded_yaw};
   RunPrepareResult run_prepare = prepare_viewer_run(run_prepare_state);
   if (!run_prepare.ok) {
     co_return run_prepare.exit_code;
+  }
+  if (loaded_save.has_value()) {
+    hero_portrait = loaded_save->player.portrait;
+  }
+  if (!hero_portrait.is_default()) {
+    std::printf("hud: hero portrait pitch=%.2f yaw=%.2f distance=%.3f h=%.3f v=%.3f "
+                "background=%.0f expression=%.3f\n",
+                hero_portrait.pitch, hero_portrait.yaw, hero_portrait.distance,
+                hero_portrait.horizontal, hero_portrait.vertical, hero_portrait.background,
+                hero_portrait.expression);
   }
 
   try {
@@ -1960,6 +1971,7 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
         snapshot_input.hero_class = &hero_class;
         snapshot_input.hero_background = &hero_background;
         snapshot_input.hero_sound_set = &hero_sound_set;
+        snapshot_input.hero_portrait = &hero_portrait;
         snapshot_input.plot_table = &plot_table;
         snapshot_input.plot_state = &plot_state;
         snapshot_input.script_state = script_state;

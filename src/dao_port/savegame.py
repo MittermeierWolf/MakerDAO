@@ -133,6 +133,13 @@ CREATURE_STATS = 16209
 PLAYER_SPELL_LIST = 16305
 PLAYER_TALENT_LIST = 16306
 PLAYER_SKILL_LIST = 16307
+PLAYER_PORTRAIT_PITCH = 16332
+PLAYER_PORTRAIT_YAW = 16333
+PLAYER_PORTRAIT_BACKGROUND = 16334
+PLAYER_PORTRAIT_EXPRESSION = 16335
+PLAYER_PORTRAIT_DISTANCE = 16336
+PLAYER_PORTRAIT_HORIZONTAL = 16337
+PLAYER_PORTRAIT_VERTICAL = 16338
 CREATURE_STAT_PROPERTY_LIST = 16350
 CREATURE_STAT_PROPERTY_INDEX = 16353
 CREATURE_STAT_PROPERTY_BASE = 16300
@@ -344,6 +351,28 @@ class SavedStatProperty:
 
 
 @dataclass(frozen=True)
+class SavedPortrait:
+    pitch: float = -7.5
+    yaw: float = 23.5
+    background: float = 1.0
+    expression: float = 0.0
+    distance: float = 0.675000011920929
+    horizontal: float = 0.007000000216066837
+    vertical: float = 0.03799999877810478
+
+    def is_default(self) -> bool:
+        return (
+            self.pitch == -7.5
+            and self.yaw == 23.5
+            and self.background == 1.0
+            and self.expression == 0.0
+            and self.distance == 0.675000011920929
+            and self.horizontal == 0.007000000216066837
+            and self.vertical == 0.03799999877810478
+        )
+
+
+@dataclass(frozen=True)
 class SavedPlayer:
     template_resref: str
     position: tuple[float, float, float]
@@ -363,6 +392,7 @@ class SavedPlayer:
     spells: tuple[int, ...] = ()
     talents: tuple[int, ...] = ()
     skills: tuple[int, ...] = ()
+    portrait: SavedPortrait = field(default_factory=SavedPortrait)
 
 
 @dataclass(frozen=True)
@@ -843,6 +873,22 @@ class SaveGame:
                     ]
                 )
             )
+        if not self.player.portrait.is_default():
+            portrait = self.player.portrait
+            lines.append(
+                "\t".join(
+                    [
+                        "PLAYERPORTRAIT",
+                        f"{portrait.pitch:.6f}",
+                        f"{portrait.yaw:.6f}",
+                        f"{portrait.background:.6f}",
+                        f"{portrait.expression:.6f}",
+                        f"{portrait.distance:.6f}",
+                        f"{portrait.horizontal:.6f}",
+                        f"{portrait.vertical:.6f}",
+                    ]
+                )
+            )
         return lines
 
 
@@ -896,6 +942,15 @@ def _parse_player(root: gff4.Struct) -> SavedPlayer:
         or _ints(player_struct, PLAYER_TALENT_LIST),
         skills=_ints(_as_struct(_field(player_struct, CREATURE_STATS)), PLAYER_SKILL_LIST)
         or _ints(player_struct, PLAYER_SKILL_LIST),
+        portrait=SavedPortrait(
+            pitch=_float_scalar(player_struct, PLAYER_PORTRAIT_PITCH, -7.5),
+            yaw=_float_scalar(player_struct, PLAYER_PORTRAIT_YAW, 23.5),
+            background=_float_scalar(player_struct, PLAYER_PORTRAIT_BACKGROUND, 1.0),
+            expression=_float_scalar(player_struct, PLAYER_PORTRAIT_EXPRESSION, 0.0),
+            distance=_float_scalar(player_struct, PLAYER_PORTRAIT_DISTANCE, 0.675),
+            horizontal=_float_scalar(player_struct, PLAYER_PORTRAIT_HORIZONTAL, 0.007),
+            vertical=_float_scalar(player_struct, PLAYER_PORTRAIT_VERTICAL, 0.038),
+        ),
     )
 
 
@@ -1592,6 +1647,13 @@ def _save_schema() -> tuple[_GffTemplate, dict[str, _GffTemplate]]:
         .add(PLAYER_SPELL_LIST, 4, gff4.FLAG_LIST)
         .add(PLAYER_TALENT_LIST, 4, gff4.FLAG_LIST)
         .add(PLAYER_SKILL_LIST, 4, gff4.FLAG_LIST)
+        .add(PLAYER_PORTRAIT_PITCH, 8)
+        .add(PLAYER_PORTRAIT_YAW, 8)
+        .add(PLAYER_PORTRAIT_BACKGROUND, 8)
+        .add(PLAYER_PORTRAIT_EXPRESSION, 8)
+        .add(PLAYER_PORTRAIT_DISTANCE, 8)
+        .add(PLAYER_PORTRAIT_HORIZONTAL, 8)
+        .add(PLAYER_PORTRAIT_VERTICAL, 8)
     )
     player_section = (
         _GffTemplate()
@@ -1976,6 +2038,13 @@ def build_save_bytes(save: SaveGame) -> bytes:
                 PLAYER_SPELL_LIST: list(player.spells),
                 PLAYER_TALENT_LIST: list(player.talents),
                 PLAYER_SKILL_LIST: list(player.skills),
+                PLAYER_PORTRAIT_PITCH: player.portrait.pitch,
+                PLAYER_PORTRAIT_YAW: player.portrait.yaw,
+                PLAYER_PORTRAIT_BACKGROUND: player.portrait.background,
+                PLAYER_PORTRAIT_EXPRESSION: player.portrait.expression,
+                PLAYER_PORTRAIT_DISTANCE: player.portrait.distance,
+                PLAYER_PORTRAIT_HORIZONTAL: player.portrait.horizontal,
+                PLAYER_PORTRAIT_VERTICAL: player.portrait.vertical,
             },
             PLAYER_MAP_ZOOM: player.map_zoom,
             PLAYER_MAP_LEGEND: player.map_legend,
@@ -2371,6 +2440,16 @@ def patch_save_bytes(base: bytes, save: SaveGame) -> bytes:
     player_struct = _as_struct(player_section.get(PLAYER_CHAR_CHAR)) if player_section else None
     if player_struct is not None:
         put_floats(player_struct, OBJECT_POSITION, tuple(save.player.position))
+        for label, value in (
+            (PLAYER_PORTRAIT_PITCH, save.player.portrait.pitch),
+            (PLAYER_PORTRAIT_YAW, save.player.portrait.yaw),
+            (PLAYER_PORTRAIT_BACKGROUND, save.player.portrait.background),
+            (PLAYER_PORTRAIT_EXPRESSION, save.player.portrait.expression),
+            (PLAYER_PORTRAIT_DISTANCE, save.player.portrait.distance),
+            (PLAYER_PORTRAIT_HORIZONTAL, save.player.portrait.horizontal),
+            (PLAYER_PORTRAIT_VERTICAL, save.player.portrait.vertical),
+        ):
+            put_float(player_struct, label, value)
         put_floats(player_struct, OBJECT_ORIENTATION, tuple(save.player.orientation))
         put_int(player_struct, OBJECT_ACTIVE, 1 if save.player.active else 0)
         appearance = _as_struct(player_struct.get(PLAYER_APPEARANCE))

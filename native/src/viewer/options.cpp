@@ -92,6 +92,7 @@ OptionParseResult parse_viewer_options(int argc, char** argv) {
   auto& hero_abilities = result.options.hero_abilities;
   auto& hero_ability_types = result.options.hero_ability_types;
   auto& hero_sound_set = result.options.hero_sound_set;
+  auto& hero_portrait = result.options.hero_portrait;
   auto& talk_requested = result.options.talk_requested;
   auto& talk_advance = result.options.talk_advance;
   auto& talk_start_node = result.options.talk_start_node;
@@ -288,6 +289,47 @@ OptionParseResult parse_viewer_options(int argc, char** argv) {
       }
     } else if (argument == "--hero-sound-set" && index + 1 < argc) {
       hero_sound_set = argv[++index];
+    } else if (argument == "--hero-portrait" && index + 1 < argc) {
+      const std::string spec = argv[++index];
+      float values[7] = {-7.5F, 23.5F, 0.675F, 0.007F, 0.038F, 1.0F, 0.0F};
+      int parsed = 0;
+      std::size_t start = 0;
+      auto next = [&]() -> bool {
+        if (parsed >= 7 || start > spec.size()) {
+          return false;
+        }
+        const std::size_t comma = spec.find(',', start);
+        const std::string token =
+            spec.substr(start, comma == std::string::npos ? std::string::npos : comma - start);
+        try {
+          values[parsed++] = std::stof(token);
+        } catch (const std::exception&) {
+          return false;
+        }
+        start = comma == std::string::npos ? spec.size() + 1 : comma + 1;
+        return true;
+      };
+      bool ok = true;
+      while (parsed < 7) {
+        if (start > spec.size() || !next()) {
+          ok = false;
+          break;
+        }
+      }
+      if (!ok) {
+        std::cerr << "dao-area-view: --hero-portrait expects "
+                     "pitch,yaw,distance,horizontal,vertical,background,expression\n";
+        result.ok = false;
+        result.status = 2;
+        return result;
+      }
+      hero_portrait.pitch = values[0];
+      hero_portrait.yaw = values[1];
+      hero_portrait.distance = values[2];
+      hero_portrait.horizontal = values[3];
+      hero_portrait.vertical = values[4];
+      hero_portrait.background = values[5];
+      hero_portrait.expression = values[6];
     } else if (argument == "--hero-ability" && index + 1 < argc) {
       try {
         const std::string spec = argv[++index];

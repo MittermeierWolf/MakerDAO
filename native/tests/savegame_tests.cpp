@@ -51,6 +51,27 @@ dao::content::SaveGame manual_save() {
   return save;
 }
 
+void test_player_portrait_round_trip() {
+  auto save = manual_save();
+  save.player.portrait = {10.0F, -20.0F, 18.0F, 0.25F, 0.5F, -0.25F, 0.5F};
+  const auto payload = dao::content::build_save_bytes(save);
+  const auto parsed = dao::content::parse_save_bytes(payload);
+  CHECK(parsed.player.portrait == save.player.portrait);
+  bool saw = false;
+  for (const auto& line : parsed.canonical_lines()) {
+    if (line == "PLAYERPORTRAIT\t10.000000\t-20.000000\t18.000000\t0.250000\t0.500000\t"
+                "-0.250000\t0.500000") {
+      saw = true;
+    }
+  }
+  CHECK(saw);
+  CHECK(dao::content::patch_save_bytes(payload, parsed) == payload);
+  auto changed = parsed;
+  changed.player.portrait = {-5.0F, 0.03799999877810478F, 9.0F, 0.0F, 0.675F, 0.007F, 0.038F};
+  const auto patched = dao::content::patch_save_bytes(payload, changed);
+  CHECK(dao::content::parse_save_bytes(patched).player.portrait == changed.player.portrait);
+}
+
 void test_canonical_lines() {
   const auto lines = manual_save().canonical_lines();
   CHECK(lines.size() == 11);
@@ -128,8 +149,8 @@ void test_fresh_save_writer_roundtrip_and_cross_language_digest() {
     }
     return value;
   };
-  CHECK(payload.size() == 2436);
-  CHECK(fnv64(payload) == 0xAAA814004D803006ULL);
+  CHECK(payload.size() == 2548);
+  CHECK(fnv64(payload) == 0x8700B50E5FF906F6ULL);
   CHECK(meta_bytes.size() == 346);
   CHECK(fnv64(meta_bytes) == 0xC1EECDD1BACF2F5BULL);
   const auto parsed = dao::content::parse_save_bytes(payload, metadata);
@@ -187,7 +208,7 @@ void test_from_scratch_journal_related_lists_round_trip() {
     }
     return hash;
   };
-  CHECK(payload.size() == 2794);
+  CHECK(payload.size() == 2906);
   const auto parsed = dao::content::parse_save_bytes(payload);
   CHECK(parsed.journal_destinations ==
         std::vector<dao::content::SavedJournalDestination>{destination});
@@ -303,8 +324,8 @@ void test_patch_resizes_journal_and_unread_codex_on_fresh_save() {
     }
     return hash;
   };
-  CHECK(patched.size() == 3458);
-  CHECK(fnv64(patched) == 0x1C597478170F9CBDULL);
+  CHECK(patched.size() == 3570);
+  CHECK(fnv64(patched) == 0x63F9F2AB3D4B4047ULL);
   const auto reparsed = dao::content::parse_save_bytes(patched);
   CHECK(reparsed.journal_active.size() == 2);
   CHECK(reparsed.journal_active[0] == first);
@@ -429,8 +450,8 @@ void test_party_followers_round_trip_and_patch() {
       hash ^= std::to_integer<std::uint8_t>(byte);
       hash *= 0x100000001B3ULL;
     }
-    CHECK(payload.size() == 2626);
-    CHECK(hash == 0xC4B55E123A706823ULL);
+    CHECK(payload.size() == 2738);
+    CHECK(hash == 0xA5F79B5C52FA60F3ULL);
   }
   const auto parsed = dao::content::parse_save_bytes(payload);
   CHECK(parsed.party_followers.size() == 1);
@@ -495,8 +516,8 @@ void test_group_hostility_round_trip_and_patch() {
     }
     return hash;
   };
-  CHECK(payload.size() == 2522);
-  CHECK(fnv64(payload) == 0x8CFF8B2831781ECEULL);
+  CHECK(payload.size() == 2634);
+  CHECK(fnv64(payload) == 0x53B9C2794539CE9AULL);
   const auto parsed = dao::content::parse_save_bytes(payload);
   CHECK((parsed.group_hostilities ==
          std::vector<dao::content::SavedGroupHostility>{{1, {0}}, {2, {1}}}));
@@ -515,8 +536,8 @@ void test_group_hostility_round_trip_and_patch() {
   CHECK(dao::content::patch_save_bytes(payload, parsed) == payload);
   const auto base = dao::content::build_save_bytes(manual_save());
   const auto patched = dao::content::patch_save_bytes(base, save);
-  CHECK(patched.size() == 2522);
-  CHECK(fnv64(patched) == 0x30A13627B2F4F6B5ULL);
+  CHECK(patched.size() == 2634);
+  CHECK(fnv64(patched) == 0x313F56EABF32B201ULL);
   CHECK(dao::content::parse_save_bytes(patched).group_hostilities == save.group_hostilities);
 }
 
@@ -590,6 +611,7 @@ void test_player_stats_and_abilities_round_trip() {
 int main() {
   return dao::test::run("savegame", [] {
     test_canonical_lines();
+    test_player_portrait_round_trip();
     test_from_scratch_journal_related_lists_round_trip();
     test_patch_resizes_journal_and_unread_codex_on_fresh_save();
     test_from_scratch_creature_health_uses_crs1_stats();

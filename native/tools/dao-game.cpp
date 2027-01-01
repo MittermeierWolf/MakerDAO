@@ -1414,7 +1414,8 @@ int main(int argc, char** argv) {
                                   const std::string& hero_background,
                                   const std::vector<std::string>& hero_properties,
                                   const std::vector<std::string>& hero_abilities,
-                                  const std::string& hero_sound_set, bool new_game) {
+                                  const std::string& hero_sound_set,
+                                  const std::string& hero_portrait, bool new_game) {
     std::vector<std::string> parts = {viewer.string(), root.string()};
     if (!save_path.empty()) {
       parts.push_back("--load-save");
@@ -1495,6 +1496,10 @@ int main(int argc, char** argv) {
       parts.push_back("--hero-sound-set");
       parts.push_back(hero_sound_set);
     }
+    if (!hero_portrait.empty()) {
+      parts.push_back("--hero-portrait");
+      parts.push_back(hero_portrait);
+    }
     if (gpu) {
       // Vulkan presents straight to the swapchain and vsync paces the loop; the
       // software path has to be paced by hand (see --fps in dao-area-view).
@@ -1522,7 +1527,8 @@ int main(int argc, char** argv) {
                               const std::string& hero_background,
                               const std::vector<std::string>& hero_properties,
                               const std::vector<std::string>& hero_abilities,
-                              const std::string& hero_sound_set, bool new_game) -> bool {
+                              const std::string& hero_sound_set,
+                              const std::string& hero_portrait, bool new_game) -> bool {
     std::string session_state_path;
     if (new_game && save_path.empty() && !character.empty()) {
       const auto documents = documents_dir.empty() ? dao::content::portable_documents_root()
@@ -1535,7 +1541,7 @@ int main(int argc, char** argv) {
           launch_command(target, player_template, morph, save_path, character,
                          session_state_path, hero_gender, hero_race, hero_class, hero_name,
                          hero_background, hero_properties, hero_abilities, hero_sound_set,
-                         new_game);
+                         hero_portrait, new_game);
       std::printf("dao-game: would run %s\n", line.c_str());
       std::fflush(stdout);
       return false;
@@ -1632,6 +1638,10 @@ int main(int argc, char** argv) {
         if (!hero_sound_set.empty()) {
           arguments.push_back("--hero-sound-set");
           arguments.push_back(hero_sound_set);
+        }
+        if (!hero_portrait.empty()) {
+          arguments.push_back("--hero-portrait");
+          arguments.push_back(hero_portrait);
         }
         if (cut_name.empty()) {
           if (!morph.empty()) {
@@ -2033,6 +2043,7 @@ int main(int argc, char** argv) {
   std::vector<std::string> launch_hero_properties;
   std::vector<std::string> launch_hero_abilities;
   std::string launch_hero_sound_set;
+  std::string launch_hero_portrait;
   const auto launch_from_chargen = [&]() -> bool {
     dao::ui::ChargenSelection selection;
     if (!chargen_menu.take_selection(selection)) {
@@ -2091,6 +2102,7 @@ int main(int argc, char** argv) {
     }
     launch_hero_abilities.clear();
     launch_hero_sound_set.clear();
+    launch_hero_portrait.clear();
     for (std::size_t index = 0; index < selection.abilities.size(); ++index) {
       const int id = selection.abilities[index];
       const int type = index < selection.ability_types.size() ? selection.ability_types[index] : 0;
@@ -2098,6 +2110,16 @@ int main(int argc, char** argv) {
                                                : std::to_string(id));
     }
     launch_hero_sound_set = selection.sound_set;
+    {
+      char portrait_spec[160];
+      std::snprintf(portrait_spec, sizeof(portrait_spec), "%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f",
+                    selection.portrait.pitch, selection.portrait.yaw,
+                    selection.portrait.distance, selection.portrait.horizontal,
+                    selection.portrait.vertical,
+                    static_cast<double>(selection.portrait.background),
+                    selection.portrait.expression);
+      launch_hero_portrait = portrait_spec;
+    }
     launch_character = allocate_character_folder();
     launch_save.clear();
     launch_requested = true;
@@ -2837,6 +2859,7 @@ int main(int argc, char** argv) {
       launch_hero_properties.clear();
       launch_hero_abilities.clear();
       launch_hero_sound_set.clear();
+    launch_hero_portrait.clear();
         launch_character = allocate_character_folder();
         launch_requested = true;
         running = false;
@@ -3080,6 +3103,7 @@ int main(int argc, char** argv) {
       launch_hero_properties.clear();
       launch_hero_abilities.clear();
       launch_hero_sound_set.clear();
+    launch_hero_portrait.clear();
       dirty = true;
       frame_count = 0;
       last_anim_time = std::chrono::steady_clock::now();
@@ -3384,6 +3408,7 @@ int main(int argc, char** argv) {
       launch_hero_properties.clear();
       launch_hero_abilities.clear();
       launch_hero_sound_set.clear();
+    launch_hero_portrait.clear();
             launch_character = allocate_character_folder();
             launch_requested = true;
             running = false;
@@ -3847,7 +3872,8 @@ int main(int argc, char** argv) {
         run_viewer(window, launch_area, launch_player, launch_morph, launch_save,
                    launch_character, launch_hero_gender, launch_hero_race, launch_hero_class,
                    launch_hero_name, launch_hero_background, launch_hero_properties,
-                   launch_hero_abilities, launch_hero_sound_set, launch_save.empty());
+                   launch_hero_abilities, launch_hero_sound_set, launch_hero_portrait,
+                   launch_save.empty());
     if (!returned_to_menu) {
       break;
     }

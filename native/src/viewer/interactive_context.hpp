@@ -205,4 +205,5 @@
   X(198, save_menu_renderer) \
   X(199, inventory_menu_state) \
   X(200, inventory_menu_renderer) \
-  X(201, loaded_save)
+  X(201, loaded_save) \
+  X(202, hero_portrait)

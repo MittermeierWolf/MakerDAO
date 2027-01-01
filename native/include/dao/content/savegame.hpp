@@ -48,6 +48,23 @@ struct SavedStatProperty {
   bool operator==(const SavedStatProperty&) const = default;
 };
 
+/// Player portrait framing/backdrop properties (labels 16332..16338).
+struct SavedPortrait {
+  float pitch = -7.5F;
+  float yaw = 23.5F;
+  float background = 1.0F;
+  float expression = 0.0F;
+  float distance = 0.675F;
+  float horizontal = 0.007F;
+  float vertical = 0.038F;
+
+  [[nodiscard]] bool is_default() const noexcept {
+    return pitch == -7.5F && yaw == 23.5F && background == 1.0F && expression == 0.0F &&
+           distance == 0.675F && horizontal == 0.007F && vertical == 0.038F;
+  }
+  bool operator==(const SavedPortrait&) const = default;
+};
+
 struct SavedPlayer {
   std::string template_resref;
   std::array<double, 3> position = {0.0, 0.0, 0.0};
@@ -69,6 +86,8 @@ struct SavedPlayer {
   std::vector<std::int32_t> spells;
   std::vector<std::int32_t> talents;
   std::vector<std::int32_t> skills;
+  /// Portrait pitch/yaw/background/expression/distance/offsets (16332..16338).
+  SavedPortrait portrait;
 };
 
 struct SavedPlotFlag {

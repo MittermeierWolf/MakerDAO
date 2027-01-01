@@ -5,6 +5,7 @@
 #include "viewer/support.hpp"
 #include "viewer/common.hpp"
 #include "viewer/actors.hpp"
+#include "dao/content/savegame.hpp"
 
 namespace dao::content {
 struct GameState;
@@ -22,6 +23,7 @@ struct SaveSnapshotInput {
   const std::string* hero_class = nullptr;
   const int* hero_background = nullptr;
   const std::string* hero_sound_set = nullptr;
+  const dao::content::SavedPortrait* hero_portrait = nullptr;
   const std::shared_ptr<dao::content::PlotTable>* plot_table = nullptr;
   const std::shared_ptr<dao::content::PlotState>* plot_state = nullptr;
   const dao::content::GameState* script_state = nullptr;

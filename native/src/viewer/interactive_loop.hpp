@@ -861,8 +861,22 @@ void run_interactive_event_loop(Context& ctx) {
         bool rendered = false;
         if (index == 0) {
           if (ctx.player_body.active) {
+            HeadPortraitOptions portrait_options;
+            portrait_options.pitch = ctx.hero_portrait.pitch;
+            portrait_options.yaw = ctx.hero_portrait.yaw;
+            portrait_options.distance = ctx.hero_portrait.distance;
+            portrait_options.horizontal = ctx.hero_portrait.horizontal;
+            portrait_options.vertical = ctx.hero_portrait.vertical;
+            const int background = static_cast<int>(std::lround(ctx.hero_portrait.background));
+            if (background != 1) {
+              portrait_options.background_enabled = true;
+              const auto colour = portrait_background_color(background);
+              portrait_options.background_rgb[0] = colour[0];
+              portrait_options.background_rgb[1] = colour[1];
+              portrait_options.background_rgb[2] = colour[2];
+            }
             rendered = render_head_portrait(ctx.player_body.live, ctx.player_body.items, 72,
-                                            portrait);
+                                            portrait, portrait_options);
           }
         } else {
           for (auto& body : ctx.animated_actors) {

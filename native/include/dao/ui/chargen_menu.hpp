@@ -22,6 +22,18 @@ enum class ChargenScreen : int {
   SpellsTalents = 4,
 };
 
+/// Portrait framing/backdrop controls (retail Appearance "Portrait" group,
+/// sliders ids 50..57; defaults match the shipped portraits.gda default row).
+struct ChargenPortraitSettings {
+  float pitch = -7.5F;        // Look Up / Down, degrees -30..30
+  float yaw = 23.5F;          // Turn Left / Right, degrees -45..45
+  float distance = 0.675F;    // Camera Distance 0.5..0.72
+  float horizontal = 0.007F;  // Move Left / Right -0.036..0.036
+  float vertical = 0.038F;    // Move Up / Down -0.02..0.1
+  int background = 1;         // Background 1..20
+  float expression = 0.0F;    // Expression 0..0.133333
+};
+
 struct ChargenSelection {
   int gender_id = 0;
   int race_id = 0;
@@ -47,6 +59,8 @@ struct ChargenSelection {
   /// Selected voice sound set resource (playersoundsets.gda SoundSet, e.g.
   /// ``ss_pc_mhuman_wise``); empty when unresolved.
   std::string sound_set;
+  /// Portrait framing/backdrop settings chosen in the Portrait slider group.
+  ChargenPortraitSettings portrait;
 };
 
 /// A single visible ability icon in the Skills / Spells-Talents grid.
@@ -108,18 +122,6 @@ struct ChargenHit {
 /// rendering.  Baked static chrome comes from chargen.gfx (see
 /// native/tools/bake_chargen_menu.py); dynamic text, icons, selection state,
 /// ability grids and the difficulty dialog are drawn here.
-/// Portrait framing/backdrop controls (retail Appearance "Portrait" group,
-/// sliders ids 50..57; defaults match the shipped portraits.gda default row).
-struct ChargenPortraitSettings {
-  float pitch = -7.5F;        // Look Up / Down, degrees -30..30
-  float yaw = 23.5F;          // Turn Left / Right, degrees -45..45
-  float distance = 0.675F;    // Camera Distance 0.5..0.72
-  float horizontal = 0.007F;  // Move Left / Right -0.036..0.036
-  float vertical = 0.038F;    // Move Up / Down -0.02..0.1
-  int background = 1;         // Background 1..20
-  float expression = 0.0F;    // Expression 0..0.133333
-};
-
 class ChargenMenu {
  public:
   ChargenMenu();

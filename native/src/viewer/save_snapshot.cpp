@@ -487,6 +487,9 @@ std::optional<dao::content::SaveGame> build_save_snapshot(SaveSnapshotInput& inp
   sync_party_followers(save_game, plot_state);
   sync_party_approvals(save_game, input.script_state);
   sync_triggers(save_game, area_objects);
+  if (input.hero_portrait != nullptr) {
+    save_game.player.portrait = *input.hero_portrait;
+  }
   // Metadata (.met): preserve existing story/module text when overwriting
   // a discovered save; a brand-new session derives its identity from the
   // origin/hero inputs and the current area.
