@@ -588,6 +588,25 @@ ChargenData load_chargen_data(const ResourceManager& manager, const ChargenStrin
     fill_per_race("background_desc.gda", false);
     fill_per_race("background_icons.gda", true);
     for (auto& bg : data.backgrounds) {
+      // background_icons.gda leaves the per-race icon blank for origins that
+      // are not valid for that race (e.g. Dalish/Commoner/City in the Human
+      // column). The RaceGender screen now keeps every origin slot visible
+      // (greyed when unavailable), so fall back to the icon the origin does
+      // define in another race column instead of drawing a blank square.
+      std::string fallback_icon;
+      for (int race = 1; race <= 3; ++race) {
+        if (!bg.icon[race].empty()) {
+          fallback_icon = bg.icon[race];
+          break;
+        }
+      }
+      for (int race = 1; race <= 3; ++race) {
+        if (bg.icon[race].empty()) {
+          bg.icon[race] = fallback_icon;
+        }
+      }
+    }
+    for (auto& bg : data.backgrounds) {
       for (int race = 1; race <= 3; ++race) {
         bg.name[race] = localize(lookup, bg.name_strref[race], bg.label);
         bg.description[race] = localize(lookup, bg.description_strref[race]);

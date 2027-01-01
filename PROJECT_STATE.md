@@ -1202,6 +1202,17 @@ description scrolling; live Xvfb screenshots verified. ctest 56/56, pytest
 529/20 skipped. Details in
 `docs/native/phase-175-chargen-disabled-rows-and-description-scroll.md`.
 
+## Phase 176 — Origin icon fallback for disabled backgrounds
+
+`background_icons.gda` leaves race columns blank when an origin is invalid for
+that race (Dalish/City elf-only, Commoner dwarf-only), so phase 175's always-
+visible disabled origin slots showed plain squares for those origins while Magi
+(icon defined for every class race) showed greyed artwork. `chargen.cpp` now
+fills empty race columns from the origin's first non-empty icon; live Human and
+Dwarf warrior screenshots show all five origins with recognizable greyed
+artwork. ctest 56/56, pytest 529/20 skipped. Details in
+`docs/native/phase-176-origin-icon-fallback.md`.
+
 ## Next Move
 
 1. Real combat follow-up (phases 94/95 targeting, hover glow, 1-point contact,
