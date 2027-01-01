@@ -707,8 +707,8 @@ void test_appearance_portrait_sliders() {
   CHECK_NEAR(defaults.vertical, 0.038, 1e-4);
   CHECK(defaults.background == 1);
   CHECK_NEAR(defaults.expression, 0.0, 1e-4);
-  const double track_x = 710.0;
-  const double track_w = 170.0;
+  const double track_x = 608.0;
+  const double track_w = 138.0;
   const auto row_y = [](int row) { return 86.0 + row * 34.0 + 15.0; };
   menu.click(track_x + 0.5 * track_w, row_y(0));
   CHECK_NEAR(menu.portrait_settings().pitch, 0.0, 1e-4);
@@ -739,8 +739,8 @@ void test_appearance_hair_sliders() {
   menu.click(471.0, 86.0 + 2.0 * 34.0 + 16.0);
   CHECK(menu.selected_appearance_group() == 2);
   CHECK((menu.appearance_hair_sliders() == std::array<int, 6>{-2, -2, -2, -2, -2, -2}));
-  const double track_x = 710.0;
-  const double track_w = 170.0;
+  const double track_x = 608.0;
+  const double track_w = 138.0;
   const auto row_y = [](int row) { return 86.0 + row * 34.0 + 15.0; };
   // Human male rows: Hair, Beard, Hair Color, Eyebrows, Stubble,
   // Eyebrow / Stubble Color.
@@ -794,8 +794,8 @@ void test_appearance_skin_sliders() {
   CHECK(defaults.complexion == -2 && defaults.tone == -2);
   CHECK(defaults.tattoo == -2 && defaults.tattoo_color == -2);
   CHECK(defaults.blush_intensity == -1.0F);
-  const double track_x = 730.0;
-  const double track_w = 150.0;
+  const double track_x = 608.0;
+  const double track_w = 138.0;
   const auto row_y = [](int row) { return 86.0 + row * 34.0 + 15.0; };
   // Male human rows: Skin Complexion, Skin Tone, Tattoo, Tattoo Color,
   // Tattoo Intensity.
@@ -860,8 +860,8 @@ void test_appearance_eyes_sliders() {
   const auto defaults = menu.appearance_eyes_settings();
   CHECK(defaults.shape == -2 && defaults.color == -2);
   CHECK(defaults.spacing == -2.0F && defaults.height == -2.0F && defaults.size == -2.0F);
-  const double track_x = 710.0;
-  const double track_w = 170.0;
+  const double track_x = 608.0;
+  const double track_w = 138.0;
   const auto row_y = [](int row) { return 86.0 + row * 34.0 + 15.0; };
   menu.click(track_x + track_w, row_y(0));  // Eye Shape -> 4
   menu.click(track_x, row_y(1));            // Eye Spacing -> -1.00
@@ -894,8 +894,8 @@ void test_appearance_nose_sliders() {
   const auto defaults = menu.appearance_nose_settings();
   CHECK(defaults.shape == -2);
   CHECK(defaults.bridge_depth == -2.0F && defaults.nostril_width == -2.0F);
-  const double track_x = 710.0;
-  const double track_w = 170.0;
+  const double track_x = 608.0;
+  const double track_w = 138.0;
   const auto row_y = [](int row) { return 86.0 + row * 34.0 + 15.0; };
   menu.click(track_x + track_w, row_y(0));  // Nose Shape -> 6
   menu.click(track_x, row_y(1));            // Bridge Depth -> -1
@@ -932,8 +932,8 @@ void test_appearance_mouth_sliders() {
   const auto defaults = menu.appearance_mouth_settings();
   CHECK(defaults.height == -2.0F && defaults.lip_size == -2.0F);
   CHECK(defaults.width == -2.0F && defaults.overbite_underbite == -2.0F);
-  const double track_x = 710.0;
-  const double track_w = 170.0;
+  const double track_x = 608.0;
+  const double track_w = 138.0;
   const auto row_y = [](int row) { return 86.0 + row * 34.0 + 15.0; };
   menu.click(track_x + track_w, row_y(0));  // Mouth Height -> +1
   menu.click(track_x, row_y(1));            // Lip Size -> -1
@@ -960,8 +960,8 @@ void test_appearance_jaw_sliders() {
   CHECK(menu.selected_appearance_group() == 6);
   const auto defaults = menu.appearance_jaw_settings();
   CHECK(defaults.cheekbone_depth == -2.0F && defaults.jaw_width == -2.0F);
-  const double track_x = 710.0;
-  const double track_w = 170.0;
+  const double track_x = 608.0;
+  const double track_w = 138.0;
   const auto row_y = [](int row) { return 86.0 + row * 34.0 + 15.0; };
   menu.click(track_x + track_w, row_y(0));  // Cheekbone Depth +1
   menu.click(track_x, row_y(1));            // Cheekbone Width -1
@@ -999,8 +999,8 @@ void test_appearance_neck_sliders() {
   const auto defaults = menu.appearance_neck_settings();
   CHECK(defaults.ear_height == -2.0F && defaults.ear_size == -2.0F);
   CHECK(defaults.neck_thickness == -2.0F);
-  const double track_x = 710.0;
-  const double track_w = 170.0;
+  const double track_x = 608.0;
+  const double track_w = 138.0;
   const auto row_y = [](int row) { return 86.0 + row * 34.0 + 15.0; };
   menu.click(track_x + track_w, row_y(0));  // Ear Height +1
   menu.click(track_x, row_y(1));            // Ear Size -1

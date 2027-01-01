@@ -1095,6 +1095,19 @@ grounded on the flagstones with visible texture through the penumbra; ctest
 56/56, pytest 529/20 skipped. Details in
 `docs/native/phase-168-chargen-contact-shadow.md`.
 
+## Phase 169 — Chargen UI fidelity: bust portrait, retail sliders, face zoom, stage framing
+
+Chargen medallion now renders a bust (head + shoulders/upper-chest armor) using
+the live expression palette; Appearance slider rows match retail (arrows both
+ends, thin unfilled track, cream/gold diamond handle, label right, no numeric
+readout, arrow clicks step values); entering the Appearance screen zooms the
+340x700 live preview to a face/chest bust (retail camera preset 1) and returning
+to Race/Gender restores full body (preset 0); backdrop camera places the
+`char_stage` column/plinth in the left third while full-body preview stands
+right-of-center/full height near-frontal (yaw -0.25), boots grounded, no edge
+clipping. ctest 56/56, pytest 529/20 skipped. Details in
+`docs/native/phase-169-chargen-ui-fidelity.md`.
+
 ## Next Move
 
 1. Real combat follow-up (phases 94/95 targeting, hover glow, 1-point contact,

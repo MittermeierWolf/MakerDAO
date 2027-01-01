@@ -173,8 +173,9 @@ bool render_head_portrait(const std::vector<dao::render::MeshData>& meshes,
     }
   }
 
-  const double center[3] = {0.5 * (minimum[0] + maximum[0]), 0.5 * (minimum[1] + maximum[1]),
-                            0.5 * (minimum[2] + maximum[2])};
+  const double head_center[3] = {0.5 * (minimum[0] + maximum[0]),
+                                 0.5 * (minimum[1] + maximum[1]),
+                                 0.5 * (minimum[2] + maximum[2])};
   const double extent_x = maximum[0] - minimum[0];
   const double extent_y = maximum[1] - minimum[1];
   const double extent_z = maximum[2] - minimum[2];
@@ -182,7 +183,6 @@ bool render_head_portrait(const std::vector<dao::render::MeshData>& meshes,
     std::fprintf(stderr, "hud portrait: forward=(%.3f,%.3f) extents=(%.3f,%.3f,%.3f)\n", forward_x,
                  forward_y, extent_x, extent_y, extent_z);
   }
-  const double half_size = std::max({extent_x, extent_y, extent_z, 0.08}) * 0.5;
   // 3/4 view: retail party portraits look toward the viewer's right, so orbit
   // the camera to the character's right of the face direction.
   constexpr double kPi = 3.14159265358979323846;
@@ -204,6 +204,17 @@ bool render_head_portrait(const std::vector<dao::render::MeshData>& meshes,
   const double view_x = forward_x * cosine - forward_y * sine;
   const double view_y = forward_x * sine + forward_y * cosine;
   constexpr double kFov = 0.52;  // ~30 degrees vertical
+  double center[3] = {head_center[0], head_center[1], head_center[2]};
+  double half_size = std::max({extent_x, extent_y, extent_z, 0.08}) * 0.5;
+  if (options.bust) {
+    // Retail portrait medallion is a bust: include shoulders and upper
+    // torso armor with the head rather than cropping at the neck. Frame ~0.8 m
+    // around the head; lower torso/lower body falls outside the circle.
+    half_size = std::max({extent_x, extent_y, extent_z, 0.08}) * 0.95;
+    center[2] = head_center[2] - extent_z * 0.38;
+    center[0] = head_center[0];
+    center[1] = head_center[1];
+  }
   const double distance =
       (half_size / std::tan(kFov * 0.5) * 1.18 + half_size * 0.35) * distance_scale;
   const double right_x = -view_y;
@@ -224,7 +235,7 @@ bool render_head_portrait(const std::vector<dao::render::MeshData>& meshes,
 
   dao::render::SoftwareBackend backend;
   backend.begin_frame(size, size, dao::render::Color{0, 0, 0, 0});
-  for (const std::size_t index : head_indices) {
+  const auto draw_portrait_item = [&](std::size_t index) {
     const auto& source = items[index];
     dao::render::DrawItem item = source;
     item.mesh = &meshes[index];
@@ -235,9 +246,20 @@ bool render_head_portrait(const std::vector<dao::render::MeshData>& meshes,
     item.palette_size = palette != nullptr ? static_cast<int>(palette->size()) : 0;
     item.depth_test = true;
     item.blend = dao::render::Blend::Opaque;
-    item.alpha_test = true;
+    // Clothing atlases may carry an all-zero alpha channel; use the material's
+    // own alpha-test decision (HairAlpha / lashes remain tested).
+    item.alpha_test = source.alpha_test;
     item.world_lit = false;
     backend.draw(item);
+  };
+  if (options.bust) {
+    for (std::size_t index = 0; index < items.size(); ++index) {
+      draw_portrait_item(index);
+    }
+  } else {
+    for (const std::size_t index : head_indices) {
+      draw_portrait_item(index);
+    }
   }
   auto surface = backend.resolve();
   if (surface.width != size || surface.height != size) {
@@ -278,7 +300,8 @@ bool render_head_portrait(const std::vector<dao::render::MeshData>& meshes,
 }
 
 bool render_paperdoll(const std::vector<PaperdollPart>& parts, int width, int height,
-                      std::vector<std::uint8_t>& out_rgba, double camera_yaw) {
+                      std::vector<std::uint8_t>& out_rgba, double camera_yaw, bool bust,
+                      double screen_offset_x) {
   if (width <= 0 || height <= 0 || parts.empty()) {
     return false;
   }
@@ -290,15 +313,24 @@ bool render_paperdoll(const std::vector<PaperdollPart>& parts, int width, int he
   // the hilt above the shoulder.
   float minimum[3] = {1.0e9F, 1.0e9F, 1.0e9F};
   float maximum[3] = {-1.0e9F, -1.0e9F, -1.0e9F};
+  float body_minimum[3] = {1.0e9F, 1.0e9F, 1.0e9F};
+  float body_maximum[3] = {-1.0e9F, -1.0e9F, -1.0e9F};
+  float head_minimum[3] = {1.0e9F, 1.0e9F, 1.0e9F};
+  float head_maximum[3] = {-1.0e9F, -1.0e9F, -1.0e9F};
+  bool has_head = false;
   std::size_t vertices = 0;
-  for (const auto& part : parts) {
+  for (std::size_t part_index = 0; part_index < parts.size(); ++part_index) {
+    const auto& part = parts[part_index];
     if (part.meshes == nullptr || part.items == nullptr ||
         part.meshes->size() != part.items->size() || part.meshes->empty()) {
       continue;
     }
     const bool skinned = part.palette != nullptr && !part.palette->empty();
     const Mat4& model = part.model;
-    for (const auto& mesh : *part.meshes) {
+    for (std::size_t mesh_index = 0; mesh_index < part.meshes->size(); ++mesh_index) {
+      const auto& mesh = (*part.meshes)[mesh_index];
+      const std::string item_name = lowered((*part.items)[mesh_index].debug_name);
+      const bool head_mesh = bust && part_index == 0 && is_head_material(item_name);
       for (const auto& vertex : mesh.vertices) {
         float px = vertex.px;
         float py = vertex.py;
@@ -332,6 +364,23 @@ bool render_paperdoll(const std::vector<PaperdollPart>& parts, int width, int he
         maximum[0] = std::max(maximum[0], mx);
         maximum[1] = std::max(maximum[1], my);
         maximum[2] = std::max(maximum[2], mz);
+        if (part_index == 0) {
+          body_minimum[0] = std::min(body_minimum[0], mx);
+          body_minimum[1] = std::min(body_minimum[1], my);
+          body_minimum[2] = std::min(body_minimum[2], mz);
+          body_maximum[0] = std::max(body_maximum[0], mx);
+          body_maximum[1] = std::max(body_maximum[1], my);
+          body_maximum[2] = std::max(body_maximum[2], mz);
+        }
+        if (head_mesh) {
+          head_minimum[0] = std::min(head_minimum[0], mx);
+          head_minimum[1] = std::min(head_minimum[1], my);
+          head_minimum[2] = std::min(head_minimum[2], mz);
+          head_maximum[0] = std::max(head_maximum[0], mx);
+          head_maximum[1] = std::max(head_maximum[1], my);
+          head_maximum[2] = std::max(head_maximum[2], mz);
+          has_head = true;
+        }
         ++vertices;
       }
     }
@@ -339,11 +388,44 @@ bool render_paperdoll(const std::vector<PaperdollPart>& parts, int width, int he
   if (vertices == 0 || maximum[2] <= minimum[2]) {
     return false;
   }
-  const double center[3] = {0.5 * (minimum[0] + maximum[0]), 0.5 * (minimum[1] + maximum[1]),
-                            0.5 * (minimum[2] + maximum[2])};
-  const double body_height = maximum[2] - minimum[2];
-  const double body_width = std::max(static_cast<double>(maximum[0] - minimum[0]),
-                                     static_cast<double>(maximum[1] - minimum[1]));
+  double center[3];
+  double body_height = maximum[2] - minimum[2];
+  double body_width = std::max(static_cast<double>(maximum[0] - minimum[0]),
+                               static_cast<double>(maximum[1] - minimum[1]));
+  const double aspect = static_cast<double>(width) / static_cast<double>(height);
+  bool use_bust = bust && has_head && head_maximum[2] > head_minimum[2];
+  double half_size = 0.0;
+  if (use_bust) {
+    const double head_center[3] = {0.5 * (head_minimum[0] + head_maximum[0]),
+                                   0.5 * (head_minimum[1] + head_maximum[1]),
+                                   0.5 * (head_minimum[2] + head_maximum[2])};
+    const double head_height = head_maximum[2] - head_minimum[2];
+    const double head_width = std::max(static_cast<double>(head_maximum[0] - head_minimum[0]),
+                                       static_cast<double>(head_maximum[1] - head_minimum[1]));
+    center[0] = head_center[0];
+    center[1] = head_center[1];
+    center[2] = head_center[2] - head_height * 0.28;
+    half_size = std::max(head_height * 1.85, head_width * 0.5 / aspect) * 1.02;
+  } else {
+    // Full-body chargen framing centres the body silhouette and ignores the
+    // sheathed weapon's horizontal extent (the hilt stays in frame vertically).
+    const bool have_body = body_maximum[0] > body_minimum[0];
+    center[0] = have_body ? 0.5 * (body_minimum[0] + body_maximum[0])
+                          : 0.5 * (minimum[0] + maximum[0]);
+    center[1] = have_body ? 0.5 * (body_minimum[1] + body_maximum[1])
+                          : 0.5 * (minimum[1] + maximum[1]);
+    const double bottom = have_body ? body_minimum[2] : minimum[2];
+    body_height = maximum[2] - bottom;
+    center[2] = 0.5 * (bottom + maximum[2]);
+    body_width = have_body ? std::max(static_cast<double>(body_maximum[0] - body_minimum[0]),
+                                      static_cast<double>(body_maximum[1] - body_minimum[1]))
+                           : body_width;
+    const double half_height = body_height * 0.5;
+    const double half_width = body_width * 0.5 / aspect;
+    // Fill most of the panel height with a small floor/head margin like the
+    // retail race/gender stage (narrower than the old 1.16 fit).
+    half_size = std::max(half_height, half_width) * 1.02;
+  }
   // Front three-quarter view: same orbit convention as the HUD portraits
   // (character faces +Y; camera moved toward the viewer's right). The chargen
   // preview passes a drag-controlled camera_yaw so the character turntable can
@@ -353,15 +435,21 @@ bool render_paperdoll(const std::vector<PaperdollPart>& parts, int width, int he
   const double view_x = 0.0 * cosine - 1.0 * sine;
   const double view_y = 0.0 * sine + 1.0 * cosine;
   constexpr double kFov = 0.52;  // ~30 degrees vertical
-  const double aspect = static_cast<double>(width) / static_cast<double>(height);
-  const double half_height = body_height * 0.5;
-  const double half_width = body_width * 0.5 / aspect;
-  // Fill ~85% of the panel height like the retail inventory paper-doll.
-  const double half_size = std::max(half_height, half_width) * 1.16;
   const double distance = half_size / std::tan(kFov * 0.5) + half_size * 0.02;
-  const std::array<double, 3> eye{center[0] + view_x * distance, center[1] + view_y * distance,
+  // Horizontal screen-space composition offset (fraction of the visible frame
+  // width): positive values move the character toward the right edge while
+  // keeping the same scale/depth, matching the retail Race/Gender stage where
+  // the column/plinth occupies the left third and the hero stands right.
+  const double right_x = -view_y;
+  const double right_y = view_x;
+  const double visible_width = 2.0 * half_size * aspect;
+  const double shift_x = -screen_offset_x * visible_width;
+  const std::array<double, 3> eye{center[0] + view_x * distance + right_x * shift_x,
+                                  center[1] + view_y * distance + right_y * shift_x,
                                   center[2] + body_height * 0.02};
-  const std::array<double, 3> target{center[0], center[1], center[2] - body_height * 0.01};
+  const std::array<double, 3> target{center[0] + right_x * shift_x,
+                                     center[1] + right_y * shift_x,
+                                     center[2] - body_height * 0.01};
   const auto view = make_look_at(eye, target, {0.0, 0.0, 1.0});
   const auto projection =
       make_perspective(kFov, aspect, 0.02, distance + half_size * 8.0 + 2.0);

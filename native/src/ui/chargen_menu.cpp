@@ -32,6 +32,19 @@ const std::uint8_t kPanelLine[4] = {140, 126, 96, 200};
 const std::uint8_t kGreen[4] = {110, 200, 90, 255};
 const std::uint8_t kRed[4] = {200, 90, 70, 255};
 
+// Appearance slider row geometry (matches the retail Slider row: arrow buttons
+// at both ends, a thin line track with a diamond handle, attribute name to the
+// right of the right arrow, no numeric readout or filled bar).
+constexpr double kSliderRowX = 580.0;
+constexpr double kSliderRowW = 390.0;
+constexpr double kSliderArrowLeftX = 588.0;
+constexpr double kSliderTrackX = 608.0;
+constexpr double kSliderTrackW = 138.0;
+constexpr double kSliderArrowRightX = 760.0;
+constexpr double kSliderLabelX = 772.0;
+constexpr double kSliderHitX = 584.0;
+constexpr double kSliderHitW = 188.0;
+
 struct Rect {
   double x = 0;
   double y = 0;
@@ -117,21 +130,6 @@ void set_portrait_slider(ChargenPortraitSettings& settings, int index, float val
       settings.expression = value;
       break;
   }
-}
-
-std::string format_portrait_slider(int index, float value) {
-  char buffer[32];
-  const auto& spec = kPortraitSliders[index];
-  if (spec.integer) {
-    std::snprintf(buffer, sizeof(buffer), "%d", static_cast<int>(std::lround(value)));
-  } else if (index == 0 || index == 1) {
-    std::snprintf(buffer, sizeof(buffer), "%.0f", value);
-  } else if (index == 2 || index == 6) {
-    std::snprintf(buffer, sizeof(buffer), "%.2f", value);
-  } else {
-    std::snprintf(buffer, sizeof(buffer), "%.3f", value);
-  }
-  return buffer;
 }
 
 bool read_image(const std::filesystem::path& prefix, Image& out) {
@@ -283,6 +281,20 @@ class Draw {
     }
   }
 
+  void diamond(double cx, double cy, double rx, double ry, const std::uint8_t c[4]) {
+    const int cx_i = px(cx);
+    const int cy_i = px(cy);
+    const int rx_i = std::max(2, px(rx));
+    const int ry_i = std::max(2, px(ry));
+    for (int dy = -ry_i; dy <= ry_i; ++dy) {
+      const double falloff = 1.0 - static_cast<double>(std::abs(dy)) / (ry_i + 0.5);
+      const int span = static_cast<int>(std::lround(rx_i * falloff));
+      for (int dx = -span; dx <= span; ++dx) {
+        blend(cx_i + dx, cy_i + dy, c[0], c[1], c[2], c[3] / 255.0);
+      }
+    }
+  }
+
   void blit(const Image& image, double dx, double dy, double dw, double dh, double alpha = 1.0,
             const Rect* clip = nullptr, double dim = 1.0) {
     if (!image.valid() || dw <= 0.0 || dh <= 0.0) {
@@ -394,6 +406,30 @@ class Draw {
   int h_;
   double scale_;
 };
+
+void draw_appearance_slider_row(Draw& d, const FontFace& face, double row_y,
+                               std::string_view label, double t, bool active) {
+  if (active) {
+    d.fill_rect(kSliderRowX, row_y, kSliderRowW, 30.0,
+                std::array<std::uint8_t, 4>{28, 24, 17, 190}.data());
+  }
+  const auto arrow_colour = active ? kGoldBright : kGold;
+  // Draw::triangle_left/right are named for the edge they point toward the
+  // track: triangle_right points left, triangle_left points right.
+  d.triangle_right(kSliderArrowLeftX, row_y + 15.0, 9.0, arrow_colour);
+  d.triangle_left(kSliderArrowRightX, row_y + 15.0, 9.0, arrow_colour);
+  // Thin unfilled bronze track with small end caps (retail look: no bar fill).
+  const std::array<std::uint8_t, 4> track_colour{150, 130, 92, 240};
+  d.fill_rect(kSliderTrackX, row_y + 15.0, kSliderTrackW, 2.0, track_colour.data());
+  d.fill_rect(kSliderTrackX - 1.0, row_y + 13.0, 2.0, 6.0, track_colour.data());
+  d.fill_rect(kSliderTrackX + kSliderTrackW - 1.0, row_y + 13.0, 2.0, 6.0,
+              track_colour.data());
+  const double clamped = std::clamp(t, 0.0, 1.0);
+  const double handle_x = kSliderTrackX + clamped * kSliderTrackW;
+  d.diamond(handle_x, row_y + 15.5, 5.5, 7.5, arrow_colour);
+  d.diamond(handle_x, row_y + 15.0, 2.5, 3.5, kCream);
+  d.text(face, label, kSliderLabelX, row_y + 21.0, active ? kGoldBright : kGold, 0);
+}
 
 std::vector<std::string> wrap_text(const FontFace& face, std::string_view text, int max_width) {
   std::vector<std::string> lines;
@@ -2197,7 +2233,7 @@ struct ChargenMenu::Impl {
       } else if (appearance_group == 1) {
         const auto specs = skin_slider_specs();
         for (std::size_t i = 0; i < specs.size(); ++i) {
-          const Rect row{700.0, 86.0 + static_cast<double>(i) * 34.0, 260.0, 30.0};
+          const Rect row{kSliderHitX, 86.0 + static_cast<double>(i) * 34.0, kSliderHitW, 30.0};
           if (row.contains(sx, sy)) {
             hit.type = ChargenHitType::AppearanceSlider;
             hit.index = static_cast<int>(i);
@@ -2207,7 +2243,7 @@ struct ChargenMenu::Impl {
       } else if (appearance_group == 2) {
         const auto specs = hair_slider_specs();
         for (std::size_t i = 0; i < specs.size(); ++i) {
-          const Rect row{700.0, 86.0 + static_cast<double>(i) * 34.0, 260.0, 30.0};
+          const Rect row{kSliderHitX, 86.0 + static_cast<double>(i) * 34.0, kSliderHitW, 30.0};
           if (row.contains(sx, sy)) {
             hit.type = ChargenHitType::AppearanceSlider;
             hit.index = static_cast<int>(i);
@@ -2217,7 +2253,7 @@ struct ChargenMenu::Impl {
       } else if (appearance_group == 3) {
         const auto specs = eye_slider_specs();
         for (std::size_t i = 0; i < specs.size(); ++i) {
-          const Rect row{700.0, 86.0 + static_cast<double>(i) * 34.0, 260.0, 30.0};
+          const Rect row{kSliderHitX, 86.0 + static_cast<double>(i) * 34.0, kSliderHitW, 30.0};
           if (row.contains(sx, sy)) {
             hit.type = ChargenHitType::AppearanceSlider;
             hit.index = static_cast<int>(i);
@@ -2227,7 +2263,7 @@ struct ChargenMenu::Impl {
       } else if (appearance_group == 4) {
         const auto specs = nose_slider_specs();
         for (std::size_t i = 0; i < specs.size(); ++i) {
-          const Rect row{700.0, 86.0 + static_cast<double>(i) * 34.0, 260.0, 30.0};
+          const Rect row{kSliderHitX, 86.0 + static_cast<double>(i) * 34.0, kSliderHitW, 30.0};
           if (row.contains(sx, sy)) {
             hit.type = ChargenHitType::AppearanceSlider;
             hit.index = static_cast<int>(i);
@@ -2237,7 +2273,7 @@ struct ChargenMenu::Impl {
       } else if (appearance_group == 5) {
         const auto specs = mouth_slider_specs();
         for (std::size_t i = 0; i < specs.size(); ++i) {
-          const Rect row{700.0, 86.0 + static_cast<double>(i) * 34.0, 260.0, 30.0};
+          const Rect row{kSliderHitX, 86.0 + static_cast<double>(i) * 34.0, kSliderHitW, 30.0};
           if (row.contains(sx, sy)) {
             hit.type = ChargenHitType::AppearanceSlider;
             hit.index = static_cast<int>(i);
@@ -2247,7 +2283,7 @@ struct ChargenMenu::Impl {
       } else if (appearance_group == 6) {
         const auto specs = jaw_slider_specs();
         for (std::size_t i = 0; i < specs.size(); ++i) {
-          const Rect row{700.0, 86.0 + static_cast<double>(i) * 34.0, 260.0, 30.0};
+          const Rect row{kSliderHitX, 86.0 + static_cast<double>(i) * 34.0, kSliderHitW, 30.0};
           if (row.contains(sx, sy)) {
             hit.type = ChargenHitType::AppearanceSlider;
             hit.index = static_cast<int>(i);
@@ -2257,7 +2293,7 @@ struct ChargenMenu::Impl {
       } else if (appearance_group == 7) {
         const auto specs = neck_slider_specs();
         for (std::size_t i = 0; i < specs.size(); ++i) {
-          const Rect row{700.0, 86.0 + static_cast<double>(i) * 34.0, 260.0, 30.0};
+          const Rect row{kSliderHitX, 86.0 + static_cast<double>(i) * 34.0, kSliderHitW, 30.0};
           if (row.contains(sx, sy)) {
             hit.type = ChargenHitType::AppearanceSlider;
             hit.index = static_cast<int>(i);
@@ -2266,7 +2302,7 @@ struct ChargenMenu::Impl {
         }
       } else if (appearance_group == 8) {
         for (int i = 0; i < 7; ++i) {
-          const Rect row{700.0, 86.0 + i * 34.0, 260.0, 30.0};
+          const Rect row{kSliderHitX, 86.0 + i * 34.0, kSliderHitW, 30.0};
           if (row.contains(sx, sy)) {
             hit.type = ChargenHitType::AppearanceSlider;
             hit.index = i;
@@ -2438,6 +2474,83 @@ struct ChargenMenu::Impl {
     }
   }
 
+  void nudge_appearance_slider(int row, int direction) {
+    const auto snap = [&](float raw, float minimum, float maximum, float step) {
+      const float base = minimum + std::round((raw - minimum) / step) * step;
+      return std::clamp(base + static_cast<float>(direction) * step, minimum, maximum);
+    };
+    if (appearance_group == 1) {
+      const auto specs = skin_slider_specs();
+      if (row < 0 || row >= static_cast<int>(specs.size())) return;
+      const auto& spec = specs[static_cast<std::size_t>(row)];
+      const float raw = skin_slider_value(spec.kind);
+      const float value = snap(raw < spec.minimum - 0.5F ? spec.minimum : raw, spec.minimum,
+                               spec.maximum, spec.step);
+      set_skin_slider_value(spec.kind, spec.integer ? std::round(value) : value);
+    } else if (appearance_group == 2) {
+      const auto specs = hair_slider_specs();
+      if (row < 0 || row >= static_cast<int>(specs.size())) return;
+      const auto& spec = specs[static_cast<std::size_t>(row)];
+      int raw = hair_slider_value(spec.kind);
+      if (raw < static_cast<int>(spec.minimum) - 1) raw = static_cast<int>(spec.minimum);
+      const int value = std::clamp(raw + direction, static_cast<int>(spec.minimum),
+                                   static_cast<int>(spec.maximum));
+      set_hair_slider_value(spec.kind, value);
+    } else if (appearance_group == 3) {
+      const auto specs = eye_slider_specs();
+      if (row < 0 || row >= static_cast<int>(specs.size())) return;
+      const auto& spec = specs[static_cast<std::size_t>(row)];
+      const float raw = eye_slider_value(spec.kind);
+      const bool preset_default = spec.integer ? static_cast<int>(std::lround(raw)) == -2
+                                               : raw < -1.5F;
+      const float value = snap(preset_default ? spec.minimum : raw, spec.minimum, spec.maximum,
+                               spec.step);
+      set_eye_slider_value(spec.kind, spec.integer ? std::round(value) : value);
+    } else if (appearance_group >= 4 && appearance_group <= 7) {
+      if (appearance_group == 4) {
+        const auto specs = nose_slider_specs();
+        if (row < 0 || row >= static_cast<int>(specs.size())) return;
+        const auto& spec = specs[static_cast<std::size_t>(row)];
+        const float raw = nose_slider_value(spec.kind);
+        const bool preset_default = spec.integer ? static_cast<int>(std::lround(raw)) == -2
+                                                 : raw < -1.5F;
+        const float value = snap(preset_default ? spec.minimum : raw, spec.minimum, spec.maximum,
+                                 spec.step);
+        set_nose_slider_value(spec.kind, spec.integer ? std::round(value) : value);
+      } else if (appearance_group == 5) {
+        const auto specs = mouth_slider_specs();
+        if (row < 0 || row >= static_cast<int>(specs.size())) return;
+        const auto& spec = specs[static_cast<std::size_t>(row)];
+        const float raw = mouth_slider_value(spec.kind);
+        const float value = snap(raw < -1.5F ? spec.minimum : raw, spec.minimum, spec.maximum,
+                                 spec.step);
+        set_mouth_slider_value(spec.kind, spec.integer ? std::round(value) : value);
+      } else if (appearance_group == 6) {
+        const auto specs = jaw_slider_specs();
+        if (row < 0 || row >= static_cast<int>(specs.size())) return;
+        const auto& spec = specs[static_cast<std::size_t>(row)];
+        const float raw = jaw_slider_value(spec.kind);
+        const float value = snap(raw < -1.5F ? spec.minimum : raw, spec.minimum, spec.maximum,
+                                 spec.step);
+        set_jaw_slider_value(spec.kind, spec.integer ? std::round(value) : value);
+      } else {
+        const auto specs = neck_slider_specs();
+        if (row < 0 || row >= static_cast<int>(specs.size())) return;
+        const auto& spec = specs[static_cast<std::size_t>(row)];
+        const float raw = neck_slider_value(spec.kind);
+        const float value = snap(raw < -1.5F ? spec.minimum : raw, spec.minimum, spec.maximum,
+                                 spec.step);
+        set_neck_slider_value(spec.kind, spec.integer ? std::round(value) : value);
+      }
+    } else if (appearance_group == 8 && row >= 0 && row < 7) {
+      const auto& spec = kPortraitSliders[row];
+      const float raw = portrait_slider_number(portrait_settings, row);
+      const float value = snap(raw, spec.minimum, spec.maximum, spec.step);
+      set_portrait_slider(portrait_settings, row, value);
+    }
+    bump();
+  }
+
   void click_impl(double sx, double sy) {
     if (!ready()) {
       return;
@@ -2520,8 +2633,16 @@ struct ChargenMenu::Impl {
         }
         break;
       case ChargenHitType::AppearanceSlider: {
-        const double track_x = appearance_group == 1 ? 730.0 : 710.0;
-        const double track_w = appearance_group == 1 ? 150.0 : 170.0;
+        const double track_x = kSliderTrackX;
+        const double track_w = kSliderTrackW;
+        if (sx < track_x) {
+          nudge_appearance_slider(hit.index, -1);
+          break;
+        }
+        if (sx > track_x + track_w) {
+          nudge_appearance_slider(hit.index, 1);
+          break;
+        }
         const double t = std::clamp((sx - track_x) / track_w, 0.0, 1.0);
         if (appearance_group == 1) {
           const auto specs = skin_slider_specs();
@@ -3041,8 +3162,6 @@ struct ChargenMenu::Impl {
       }
     } else if (appearance_group == 1) {
       const FontFace& slider_face = body_face(12, last_scale);
-      const double track_x = 730.0;
-      const double track_w = 150.0;
       const auto specs = skin_slider_specs();
       for (std::size_t i = 0; i < specs.size(); ++i) {
         const double row_y = 86.0 + static_cast<double>(i) * 34.0;
@@ -3062,29 +3181,10 @@ struct ChargenMenu::Impl {
                                    (value - spec.minimum) / (spec.maximum - spec.minimum),
                                    0.0F, 1.0F))
                              : 0.0;
-        d.text(slider_face, spec.label, 580.0, row_y + 21.0,
-               active ? kGoldBright : kGold, 0);
-        d.fill_rect(track_x, row_y + 12.0, track_w, 7.0,
-                    std::array<std::uint8_t, 4>{52, 44, 32, 230}.data());
-        d.stroke_rect(track_x, row_y + 12.0, track_w, 7.0, kPanelLine, 1.0);
-        d.fill_rect(track_x + t * track_w - 4.0, row_y + 5.0, 8.0, 21.0,
-                    active ? kGoldBright : kGold);
-        std::string shown;
-        if (preset_default) {
-          shown = "Preset";
-        } else if (spec.integer) {
-          shown = std::to_string(static_cast<int>(std::lround(raw)));
-        } else {
-          char buffer[16];
-          std::snprintf(buffer, sizeof(buffer), "%.2f", static_cast<double>(raw));
-          shown = buffer;
-        }
-        d.text(slider_face, shown, 898.0, row_y + 21.0, active ? kGoldBright : kCream, 0);
+        draw_appearance_slider_row(d, slider_face, row_y, spec.label, t, active);
       }
     } else if (appearance_group == 2) {
       const FontFace& slider_face = body_face(12, last_scale);
-      const double track_x = 710.0;
-      const double track_w = 170.0;
       const auto specs = hair_slider_specs();
       for (std::size_t i = 0; i < specs.size(); ++i) {
         const double row_y = 86.0 + static_cast<double>(i) * 34.0;
@@ -3104,20 +3204,10 @@ struct ChargenMenu::Impl {
                                    (value - spec.minimum) / (spec.maximum - spec.minimum),
                                    0.0F, 1.0F))
                              : 0.0;
-        d.text(slider_face, spec.label, 580.0, row_y + 21.0,
-               active ? kGoldBright : kGold, 0);
-        d.fill_rect(track_x, row_y + 12.0, track_w, 7.0,
-                    std::array<std::uint8_t, 4>{52, 44, 32, 230}.data());
-        d.stroke_rect(track_x, row_y + 12.0, track_w, 7.0, kPanelLine, 1.0);
-        d.fill_rect(track_x + t * track_w - 4.0, row_y + 5.0, 8.0, 21.0,
-                    active ? kGoldBright : kGold);
-        const std::string shown = preset_default ? std::string("Preset") : std::to_string(raw);
-        d.text(slider_face, shown, 896.0, row_y + 21.0, active ? kGoldBright : kCream, 0);
+        draw_appearance_slider_row(d, slider_face, row_y, spec.label, t, active);
       }
     } else if (appearance_group == 3) {
       const FontFace& slider_face = body_face(12, last_scale);
-      const double track_x = 710.0;
-      const double track_w = 170.0;
       const auto specs = eye_slider_specs();
       for (std::size_t i = 0; i < specs.size(); ++i) {
         const double row_y = 86.0 + static_cast<double>(i) * 34.0;
@@ -3137,30 +3227,11 @@ struct ChargenMenu::Impl {
                                    (value - spec.minimum) / (spec.maximum - spec.minimum),
                                    0.0F, 1.0F))
                              : 0.0;
-        d.text(slider_face, spec.label, 580.0, row_y + 21.0,
-               active ? kGoldBright : kGold, 0);
-        d.fill_rect(track_x, row_y + 12.0, track_w, 7.0,
-                    std::array<std::uint8_t, 4>{52, 44, 32, 230}.data());
-        d.stroke_rect(track_x, row_y + 12.0, track_w, 7.0, kPanelLine, 1.0);
-        d.fill_rect(track_x + t * track_w - 4.0, row_y + 5.0, 8.0, 21.0,
-                    active ? kGoldBright : kGold);
-        std::string shown;
-        if (preset_default) {
-          shown = "Preset";
-        } else if (spec.integer) {
-          shown = std::to_string(static_cast<int>(std::lround(raw)));
-        } else {
-          char buffer[16];
-          std::snprintf(buffer, sizeof(buffer), "%+.2f", static_cast<double>(raw));
-          shown = buffer;
-        }
-        d.text(slider_face, shown, 892.0, row_y + 21.0, active ? kGoldBright : kCream, 0);
+        draw_appearance_slider_row(d, slider_face, row_y, spec.label, t, active);
       }
 
     } else if (appearance_group == 4) {
       const FontFace& slider_face = body_face(12, last_scale);
-      const double track_x = 710.0;
-      const double track_w = 170.0;
       const auto specs = nose_slider_specs();
       for (std::size_t i = 0; i < specs.size(); ++i) {
         const double row_y = 86.0 + static_cast<double>(i) * 34.0;
@@ -3180,29 +3251,10 @@ struct ChargenMenu::Impl {
                                    (value - spec.minimum) / (spec.maximum - spec.minimum),
                                    0.0F, 1.0F))
                              : 0.0;
-        d.text(slider_face, spec.label, 580.0, row_y + 21.0,
-               active ? kGoldBright : kGold, 0);
-        d.fill_rect(track_x, row_y + 12.0, track_w, 7.0,
-                    std::array<std::uint8_t, 4>{52, 44, 32, 230}.data());
-        d.stroke_rect(track_x, row_y + 12.0, track_w, 7.0, kPanelLine, 1.0);
-        d.fill_rect(track_x + t * track_w - 4.0, row_y + 5.0, 8.0, 21.0,
-                    active ? kGoldBright : kGold);
-        std::string shown;
-        if (preset_default) {
-          shown = "Preset";
-        } else if (spec.integer) {
-          shown = std::to_string(static_cast<int>(std::lround(raw)));
-        } else {
-          char buffer[16];
-          std::snprintf(buffer, sizeof(buffer), "%+.2f", static_cast<double>(raw));
-          shown = buffer;
-        }
-        d.text(slider_face, shown, 888.0, row_y + 21.0, active ? kGoldBright : kCream, 0);
+        draw_appearance_slider_row(d, slider_face, row_y, spec.label, t, active);
       }
     } else if (appearance_group == 5) {
       const FontFace& slider_face = body_face(12, last_scale);
-      const double track_x = 710.0;
-      const double track_w = 170.0;
       const auto specs = mouth_slider_specs();
       for (std::size_t i = 0; i < specs.size(); ++i) {
         const double row_y = 86.0 + static_cast<double>(i) * 34.0;
@@ -3221,27 +3273,10 @@ struct ChargenMenu::Impl {
                                    (value - spec.minimum) / (spec.maximum - spec.minimum),
                                    0.0F, 1.0F))
                              : 0.0;
-        d.text(slider_face, spec.label, 580.0, row_y + 21.0,
-               active ? kGoldBright : kGold, 0);
-        d.fill_rect(track_x, row_y + 12.0, track_w, 7.0,
-                    std::array<std::uint8_t, 4>{52, 44, 32, 230}.data());
-        d.stroke_rect(track_x, row_y + 12.0, track_w, 7.0, kPanelLine, 1.0);
-        d.fill_rect(track_x + t * track_w - 4.0, row_y + 5.0, 8.0, 21.0,
-                    active ? kGoldBright : kGold);
-        std::string shown;
-        if (preset_default) {
-          shown = "Preset";
-        } else {
-          char buffer[16];
-          std::snprintf(buffer, sizeof(buffer), "%+.2f", static_cast<double>(raw));
-          shown = buffer;
-        }
-        d.text(slider_face, shown, 888.0, row_y + 21.0, active ? kGoldBright : kCream, 0);
+        draw_appearance_slider_row(d, slider_face, row_y, spec.label, t, active);
       }
     } else if (appearance_group == 6) {
       const FontFace& slider_face = body_face(12, last_scale);
-      const double track_x = 710.0;
-      const double track_w = 170.0;
       const auto specs = jaw_slider_specs();
       for (std::size_t i = 0; i < specs.size(); ++i) {
         const double row_y = 86.0 + static_cast<double>(i) * 34.0;
@@ -3260,27 +3295,10 @@ struct ChargenMenu::Impl {
                                    (value - spec.minimum) / (spec.maximum - spec.minimum),
                                    0.0F, 1.0F))
                              : 0.0;
-        d.text(slider_face, spec.label, 580.0, row_y + 21.0,
-               active ? kGoldBright : kGold, 0);
-        d.fill_rect(track_x, row_y + 12.0, track_w, 7.0,
-                    std::array<std::uint8_t, 4>{52, 44, 32, 230}.data());
-        d.stroke_rect(track_x, row_y + 12.0, track_w, 7.0, kPanelLine, 1.0);
-        d.fill_rect(track_x + t * track_w - 4.0, row_y + 5.0, 8.0, 21.0,
-                    active ? kGoldBright : kGold);
-        std::string shown;
-        if (preset_default) {
-          shown = "Preset";
-        } else {
-          char buffer[16];
-          std::snprintf(buffer, sizeof(buffer), "%+.2f", static_cast<double>(raw));
-          shown = buffer;
-        }
-        d.text(slider_face, shown, 884.0, row_y + 21.0, active ? kGoldBright : kCream, 0);
+        draw_appearance_slider_row(d, slider_face, row_y, spec.label, t, active);
       }
     } else if (appearance_group == 7) {
       const FontFace& slider_face = body_face(12, last_scale);
-      const double track_x = 710.0;
-      const double track_w = 170.0;
       const auto specs = neck_slider_specs();
       for (std::size_t i = 0; i < specs.size(); ++i) {
         const double row_y = 86.0 + static_cast<double>(i) * 34.0;
@@ -3299,27 +3317,10 @@ struct ChargenMenu::Impl {
                                    (value - spec.minimum) / (spec.maximum - spec.minimum),
                                    0.0F, 1.0F))
                              : 0.0;
-        d.text(slider_face, spec.label, 580.0, row_y + 21.0,
-               active ? kGoldBright : kGold, 0);
-        d.fill_rect(track_x, row_y + 12.0, track_w, 7.0,
-                    std::array<std::uint8_t, 4>{52, 44, 32, 230}.data());
-        d.stroke_rect(track_x, row_y + 12.0, track_w, 7.0, kPanelLine, 1.0);
-        d.fill_rect(track_x + t * track_w - 4.0, row_y + 5.0, 8.0, 21.0,
-                    active ? kGoldBright : kGold);
-        std::string shown;
-        if (preset_default) {
-          shown = "Preset";
-        } else {
-          char buffer[16];
-          std::snprintf(buffer, sizeof(buffer), "%+.2f", static_cast<double>(raw));
-          shown = buffer;
-        }
-        d.text(slider_face, shown, 888.0, row_y + 21.0, active ? kGoldBright : kCream, 0);
+        draw_appearance_slider_row(d, slider_face, row_y, spec.label, t, active);
       }
     } else if (appearance_group == 8) {
       const FontFace& slider_face = body_face(12, last_scale);
-      const double track_x = 710.0;
-      const double track_w = 170.0;
       for (int i = 0; i < 7; ++i) {
         const double row_y = 86.0 + i * 34.0;
         const bool active = hover.type == ChargenHitType::AppearanceSlider &&
@@ -3335,15 +3336,7 @@ struct ChargenMenu::Impl {
                                    (value - spec.minimum) / (spec.maximum - spec.minimum),
                                    0.0F, 1.0F))
                              : 0.0;
-        d.text(slider_face, spec.label, 580.0, row_y + 21.0,
-               active ? kGoldBright : kGold, 0);
-        d.fill_rect(track_x, row_y + 12.0, track_w, 7.0,
-                    std::array<std::uint8_t, 4>{52, 44, 32, 230}.data());
-        d.stroke_rect(track_x, row_y + 12.0, track_w, 7.0, kPanelLine, 1.0);
-        d.fill_rect(track_x + t * track_w - 4.0, row_y + 5.0, 8.0, 21.0,
-                    active ? kGoldBright : kGold);
-        d.text(slider_face, format_portrait_slider(i, value), 896.0, row_y + 21.0,
-               active ? kGoldBright : kCream, 0);
+        draw_appearance_slider_row(d, slider_face, row_y, spec.label, t, active);
       }
     } else {
       // Slider group selector: left/right arrows; Preset cycles shipped head

@@ -212,12 +212,12 @@ int main(int argc, char** argv) {
         eyes_settings, nose_settings, mouth_settings, jaw_settings, neck_settings);
     char portrait_key_buffer[256];
     std::snprintf(portrait_key_buffer, sizeof(portrait_key_buffer),
-                  "%d:%d:%d:%d:%s:%.4f:%.4f:%.4f:%.4f:%.4f:%d:%.4f", race, gender, class_id,
+                  "%d:%d:%d:%d:%s:%.4f:%.4f:%.4f:%.4f:%.4f:%d:%.4f:%d", race, gender, class_id,
                   background_id, preset.c_str(),
                   portrait_settings.pitch, portrait_settings.yaw,
                   portrait_settings.distance, portrait_settings.horizontal,
                   portrait_settings.vertical, portrait_settings.background,
-                  portrait_settings.expression);
+                  portrait_settings.expression, static_cast<int>(menu.screen()));
     const std::string key = std::string(portrait_key_buffer) + "|" +
                             dao::tools::head_morph_overrides_spec(morph_overrides);
     if (key == portrait_key) {
@@ -256,6 +256,7 @@ int main(int argc, char** argv) {
       portrait_options.horizontal = portrait_settings.horizontal;
       portrait_options.vertical = portrait_settings.vertical;
       portrait_options.background_enabled = true;
+      portrait_options.bust = true;
       const auto background = dao::viewer::portrait_background_color(portrait_settings.background);
       portrait_options.background_rgb[0] = background[0];
       portrait_options.background_rgb[1] = background[1];
@@ -311,12 +312,14 @@ int main(int argc, char** argv) {
       }
       std::vector<std::uint8_t> preview;
       const auto preview_start = std::chrono::steady_clock::now();
-      double preview_yaw = -0.6;
+      double preview_yaw = -0.25;
       if (const char* yaw_env = std::getenv("DAO_CHARGEN_PREVIEW_YAW"); yaw_env != nullptr) {
         preview_yaw = std::strtod(yaw_env, nullptr);
       }
+      const bool chargen_bust = menu.screen() == dao::ui::ChargenScreen::Appearance;
       const bool preview_ok =
-          dao::viewer::render_paperdoll(parts, 340, 700, preview, preview_yaw);
+          dao::viewer::render_paperdoll(parts, 340, 700, preview, preview_yaw, chargen_bust,
+                                       chargen_bust ? 0.0 : 0.17);
       const double preview_ms =
           std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() -
                                                     preview_start)
@@ -431,9 +434,9 @@ int main(int argc, char** argv) {
   // Hair group: show hair/beard/color sliders and change hair + beard + color.
   menu.click(471, 86 + 2 * 34 + 16);  // Hair group
   shot("appearance_hair_group");
-  menu.click(710 + 170, 86 + 0 * 34 + 15);  // Hair -> last entry
-  menu.click(710 + 150, 86 + 1 * 34 + 15);  // Beard -> last entry
-  menu.click(710, 86 + 2 * 34 + 15);  // Hair color -> 0
+  menu.click(746, 86 + 0 * 34 + 15);  // Hair -> last entry
+  menu.click(746, 86 + 1 * 34 + 15);  // Beard -> last entry
+  menu.click(608, 86 + 2 * 34 + 15);  // Hair color -> 0
   shot("appearance_hair_changed");
   {
     const auto hair = menu.appearance_hair_sliders();
@@ -444,12 +447,12 @@ int main(int argc, char** argv) {
   // tattoo mask/color/intensity.
   menu.click(471, 86 + 1 * 34 + 16);  // Skin group
   shot("appearance_skin_group");
-  menu.click(730 + 150, 86 + 1 * 34 + 15);  // Skin tone -> last only
+  menu.click(746, 86 + 1 * 34 + 15);  // Skin tone -> last only
   shot("appearance_skin_tone");
-  menu.click(730 + 150, 86 + 0 * 34 + 15);  // Skin complexion -> last
-  menu.click(730 + 150, 86 + 2 * 34 + 15);  // Tattoo -> last entry
-  menu.click(730 + 150, 86 + 3 * 34 + 15);  // Tattoo color -> last (pink)
-  menu.click(730 + 150, 86 + 4 * 34 + 15);  // Tattoo intensity -> 1.00
+  menu.click(746, 86 + 0 * 34 + 15);  // Skin complexion -> last
+  menu.click(746, 86 + 2 * 34 + 15);  // Tattoo -> last entry
+  menu.click(746, 86 + 3 * 34 + 15);  // Tattoo color -> last (pink)
+  menu.click(746, 86 + 4 * 34 + 15);  // Tattoo intensity -> 1.00
   shot("appearance_skin_changed");
   {
     const auto sk = menu.appearance_skin_settings();
@@ -460,11 +463,11 @@ int main(int argc, char** argv) {
   // Eyes group: show the five rows and exercise shape/position/size/colour.
   menu.click(471, 86 + 3 * 34 + 16);  // Eyes group
   shot("appearance_eyes_group");
-  menu.click(710 + 170, 86 + 0 * 34 + 15);  // Eye Shape -> last shape (4)
-  menu.click(710, 86 + 1 * 34 + 15);        // Eye Spacing -> minimum (-1.0)
-  menu.click(710 + 170, 86 + 2 * 34 + 15);  // Eye Height -> maximum (+1.0)
-  menu.click(710 + 170, 86 + 3 * 34 + 15);  // Eye Size -> maximum (+1.0)
-  menu.click(710 + 170, 86 + 4 * 34 + 15);  // Eye Color -> last palette entry
+  menu.click(746, 86 + 0 * 34 + 15);  // Eye Shape -> last shape (4)
+  menu.click(608, 86 + 1 * 34 + 15);        // Eye Spacing -> minimum (-1.0)
+  menu.click(746, 86 + 2 * 34 + 15);  // Eye Height -> maximum (+1.0)
+  menu.click(746, 86 + 3 * 34 + 15);  // Eye Size -> maximum (+1.0)
+  menu.click(746, 86 + 4 * 34 + 15);  // Eye Color -> last palette entry
   shot("appearance_eyes_changed");
   {
     const auto ey = menu.appearance_eyes_settings();
@@ -475,15 +478,15 @@ int main(int argc, char** argv) {
   // Nose group: show the nine rows and exercise shape/position/size sliders.
   menu.click(471, 86 + 4 * 34 + 16);  // Nose group
   shot("appearance_nose_group");
-  menu.click(710 + 170, 86 + 0 * 34 + 15);  // Nose Shape -> 6
-  menu.click(710, 86 + 1 * 34 + 15);        // Bridge Depth -> -1
-  menu.click(710 + 170, 86 + 2 * 34 + 15);  // Bridge Width -> +1
-  menu.click(710 + 85, 86 + 3 * 34 + 15);   // Nose Height -> ~0
-  menu.click(710 + 170, 86 + 4 * 34 + 15);  // Nose Depth -> +1
-  menu.click(710, 86 + 5 * 34 + 15);        // Tip Width -> -1
-  menu.click(710 + 170, 86 + 6 * 34 + 15);  // Nose Size -> +1
-  menu.click(710, 86 + 7 * 34 + 15);        // Tip Depth -> -1
-  menu.click(710 + 170, 86 + 8 * 34 + 15);  // Nostril Width -> +1
+  menu.click(746, 86 + 0 * 34 + 15);  // Nose Shape -> 6
+  menu.click(608, 86 + 1 * 34 + 15);        // Bridge Depth -> -1
+  menu.click(746, 86 + 2 * 34 + 15);  // Bridge Width -> +1
+  menu.click(677, 86 + 3 * 34 + 15);   // Nose Height -> ~0
+  menu.click(746, 86 + 4 * 34 + 15);  // Nose Depth -> +1
+  menu.click(608, 86 + 5 * 34 + 15);        // Tip Width -> -1
+  menu.click(746, 86 + 6 * 34 + 15);  // Nose Size -> +1
+  menu.click(608, 86 + 7 * 34 + 15);        // Tip Depth -> -1
+  menu.click(746, 86 + 8 * 34 + 15);  // Nostril Width -> +1
   shot("appearance_nose_changed");
   {
     const auto ns = menu.appearance_nose_settings();
@@ -498,10 +501,10 @@ int main(int argc, char** argv) {
   // Mouth group: show the four rows and exercise each slider.
   menu.click(471, 86 + 5 * 34 + 16);  // Mouth group
   shot("appearance_mouth_group");
-  menu.click(710 + 170, 86 + 0 * 34 + 15);  // Mouth Height -> +1
-  menu.click(710, 86 + 1 * 34 + 15);        // Lip Size -> -1
-  menu.click(710 + 170, 86 + 2 * 34 + 15);  // Mouth Width -> +1
-  menu.click(710, 86 + 3 * 34 + 15);        // Overbite / Underbite -> -1
+  menu.click(746, 86 + 0 * 34 + 15);  // Mouth Height -> +1
+  menu.click(608, 86 + 1 * 34 + 15);        // Lip Size -> -1
+  menu.click(746, 86 + 2 * 34 + 15);  // Mouth Width -> +1
+  menu.click(608, 86 + 3 * 34 + 15);        // Overbite / Underbite -> -1
   shot("appearance_mouth_changed");
   {
     const auto mo = menu.appearance_mouth_settings();
@@ -512,17 +515,17 @@ int main(int argc, char** argv) {
   // Jaw / Cheeks group: show the eleven rows and exercise each slider.
   menu.click(471, 86 + 6 * 34 + 16);  // Jaw / Cheeks group
   shot("appearance_jaw_group");
-  menu.click(710 + 170, 86 + 0 * 34 + 15);   // Cheekbone Depth -> +1
-  menu.click(710, 86 + 1 * 34 + 15);         // Cheekbone Width -> -1
-  menu.click(710, 86 + 2 * 34 + 15);         // Cheek Shallow / Full -> 0
-  menu.click(710 + 170, 86 + 3 * 34 + 15);   // Cheekbone Height -> +1
-  menu.click(710 + 170, 86 + 4 * 34 + 15);   // Cheek Width -> 1
-  menu.click(710, 86 + 5 * 34 + 15);         // Brow Depth -> -1
-  menu.click(710 + 170, 86 + 6 * 34 + 15);   // Brow Height -> +1
-  menu.click(710, 86 + 7 * 34 + 15);         // Chin Height -> -1
-  menu.click(710 + 170, 86 + 8 * 34 + 15);   // Chin Depth -> +1
-  menu.click(710, 86 + 9 * 34 + 15);         // Chin Width -> -1
-  menu.click(710 + 170, 86 + 10 * 34 + 15);  // Jaw Width -> +1
+  menu.click(746, 86 + 0 * 34 + 15);   // Cheekbone Depth -> +1
+  menu.click(608, 86 + 1 * 34 + 15);         // Cheekbone Width -> -1
+  menu.click(608, 86 + 2 * 34 + 15);         // Cheek Shallow / Full -> 0
+  menu.click(746, 86 + 3 * 34 + 15);   // Cheekbone Height -> +1
+  menu.click(746, 86 + 4 * 34 + 15);   // Cheek Width -> 1
+  menu.click(608, 86 + 5 * 34 + 15);         // Brow Depth -> -1
+  menu.click(746, 86 + 6 * 34 + 15);   // Brow Height -> +1
+  menu.click(608, 86 + 7 * 34 + 15);         // Chin Height -> -1
+  menu.click(746, 86 + 8 * 34 + 15);   // Chin Depth -> +1
+  menu.click(608, 86 + 9 * 34 + 15);         // Chin Width -> -1
+  menu.click(746, 86 + 10 * 34 + 15);  // Jaw Width -> +1
   shot("appearance_jaw_changed");
   {
     const auto jw = menu.appearance_jaw_settings();
@@ -539,9 +542,9 @@ int main(int argc, char** argv) {
   // Neck / Ears group: show the three rows and exercise each slider.
   menu.click(471, 86 + 7 * 34 + 16);  // Neck / Ears group
   shot("appearance_neck_group");
-  menu.click(710 + 170, 86 + 0 * 34 + 15);  // Ear Height -> +1
-  menu.click(710, 86 + 1 * 34 + 15);        // Ear Size -> -1
-  menu.click(710 + 170, 86 + 2 * 34 + 15);  // Neck Thickness -> +1
+  menu.click(746, 86 + 0 * 34 + 15);  // Ear Height -> +1
+  menu.click(608, 86 + 1 * 34 + 15);        // Ear Size -> -1
+  menu.click(746, 86 + 2 * 34 + 15);  // Neck Thickness -> +1
   shot("appearance_neck_changed");
   {
     const auto nk = menu.appearance_neck_settings();
@@ -552,10 +555,10 @@ int main(int argc, char** argv) {
   // Portrait group: show slider rows and exercise a camera/backdrop change.
   menu.click(471, 86 + 8 * 34 + 16);  // Portrait group
   shot("appearance_portrait_group");
-  menu.click(820, 86 + 1 * 34 + 15);  // Turn Left / Right -> far right (+~26 deg)
-  menu.click(865, 86 + 5 * 34 + 15);  // Background -> near-high index
+  menu.click(698, 86 + 1 * 34 + 15);  // Turn Left / Right -> far right (+~26 deg)
+  menu.click(735, 86 + 5 * 34 + 15);  // Background -> near-high index
   shot("appearance_portrait_turned");
-  menu.click(880, 86 + 6 * 34 + 15);  // Expression -> maximum (0.1333 s)
+  menu.click(746, 86 + 6 * 34 + 15);  // Expression -> maximum (0.1333 s)
   shot("appearance_portrait_expression");
   std::printf("portrait settings: pitch=%.2f yaw=%.2f distance=%.3f h=%.3f v=%.3f bg=%d expr=%.3f\n",
               menu.portrait_settings().pitch, menu.portrait_settings().yaw,

@@ -2502,7 +2502,7 @@ int main(int argc, char** argv) {
   std::unique_ptr<dao::viewer::MaterialCache> chargen_materials;
   std::vector<std::uint8_t> chargen_backdrop;
   bool chargen_backdrop_ready = false;
-  double chargen_preview_yaw = -0.6;
+  double chargen_preview_yaw = -0.25;
   bool chargen_preview_dragging = false;
   double chargen_drag_last_x = 0.0;
   bool chargen_preview_preloaded = false;
@@ -2544,7 +2544,9 @@ int main(int argc, char** argv) {
       parts.push_back(weapon_part);
     }
     std::vector<std::uint8_t> preview;
-    if (!dao::viewer::render_paperdoll(parts, 340, 700, preview, chargen_preview_yaw)) {
+    const bool chargen_bust = chargen_menu.screen() == dao::ui::ChargenScreen::Appearance;
+    if (!dao::viewer::render_paperdoll(parts, 340, 700, preview, chargen_preview_yaw, chargen_bust,
+                                       chargen_bust ? 0.0 : 0.17)) {
       return false;
     }
     if (!chargen_backdrop_ready && chargen_portrait_manager) {
@@ -2653,6 +2655,7 @@ int main(int argc, char** argv) {
       portrait_options.horizontal = portrait_settings.horizontal;
       portrait_options.vertical = portrait_settings.vertical;
       portrait_options.background_enabled = true;
+      portrait_options.bust = true;
       const auto background = dao::viewer::portrait_background_color(portrait_settings.background);
       portrait_options.background_rgb[0] = background[0];
       portrait_options.background_rgb[1] = background[1];

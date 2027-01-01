@@ -441,3 +441,8 @@ and `DAO_CHARGEN_BACKDROP_DUMP=<path>` in `dao-chargen-shot` expose the plate.
 Chargen preview compositing (alpha over `char_stage` backdrop plus the
 silhouette-derived contact/cast shadow) lives in
 `viewer::composite_chargen_preview`.
+
+Chargen UI: `render_head_portrait` has `bust` mode for the medallion;
+`render_paperdoll` takes `bust` and `screen_offset_x` for the Appearance zoom /
+Race-Gender right-shifted stage; slider styling lives in
+`draw_appearance_slider_row` (track x 608..746, label x 772).

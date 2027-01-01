@@ -186,7 +186,10 @@ bool build_chargen_backdrop(const ResourceManager& manager, int width, int heigh
   // floor visible under the character's feet.
   // Room, waypoint and light positions are assembled in render space (Y-up,
   // y_up_to_z_up applied): area (x, y, z) -> (x, z, -y).
-  const std::array<double, 3> target{waypoint[0], waypoint[2] + 0.0, -waypoint[1]};
+  // Aim slightly right of the waypoint so the central fluted column lands on
+  // the left third of the narrow panel (retail stage composition) while the
+  // character, composited to the right, stands in front of the wall/floor.
+  const std::array<double, 3> target{waypoint[0] + 0.78, waypoint[2] + 0.0, -waypoint[1]};
   const Mat4 view_projection =
       camera_build_projection(true, target, 3.14159265358979323846, 0.22, 5.4,
                               {0.0, 0.0, 1.0}, aspect, 60.0);
@@ -330,7 +333,7 @@ void composite_chargen_preview(std::vector<std::uint8_t>& preview_rgba,
   float shadow_rx = 0.0F;
   float shadow_ry = 0.0F;
   bool has_shadow = false;
-  if (bottom_y >= 0 && body_max_x >= body_min_x) {
+  if (bottom_y >= 0 && bottom_y < height - 2 && body_max_x >= body_min_x) {
     const int band_top = std::max(0, bottom_y - std::max(4, height / 18));
     int foot_min_x = width;
     int foot_max_x = -1;

@@ -18,6 +18,9 @@ struct HeadPortraitOptions {
   float vertical = 0.038F;    // -0.02..0.1
   bool background_enabled = false;
   std::uint8_t background_rgb[3] = {126, 126, 126};
+  /// Chargen medallion framing: render the head plus shoulders/upper torso
+  /// armor instead of an isolated floating head (retail portrait is a bust).
+  bool bust = false;
 };
 
 [[nodiscard]] bool render_head_portrait(
@@ -50,6 +53,7 @@ struct PaperdollPart {
 /// weapon hilt stays in frame above the shoulder.
 [[nodiscard]] bool render_paperdoll(const std::vector<PaperdollPart>& parts, int width,
                                     int height, std::vector<std::uint8_t>& out_rgba,
-                                    double camera_yaw = -0.6);
+                                    double camera_yaw = -0.6, bool bust = false,
+                                    double screen_offset_x = 0.0);
 
 }  // namespace dao::viewer
