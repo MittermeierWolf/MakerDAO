@@ -140,6 +140,30 @@ struct HeadMorphOverrides {
   float mouth_width_weight = 0.0F;
   bool override_overbite_underbite = false;
   float overbite_underbite_weight = 0.0F;
+
+  // Jaw/Cheeks-group shape sliders (morph target weights).
+  bool override_cheekbone_depth = false;
+  float cheekbone_depth_weight = 0.0F;
+  bool override_cheekbone_width = false;
+  float cheekbone_width_weight = 0.0F;
+  bool override_cheek_shallow_full = false;
+  float cheek_shallow_full_weight = 0.0F;
+  bool override_cheekbone_height = false;
+  float cheekbone_height_weight = 0.0F;
+  bool override_cheek_width = false;
+  float cheek_width_weight = 0.0F;
+  bool override_brow_depth = false;
+  float brow_depth_weight = 0.0F;
+  bool override_brow_height = false;
+  float brow_height_weight = 0.0F;
+  bool override_chin_height = false;
+  float chin_height_weight = 0.0F;
+  bool override_chin_depth = false;
+  float chin_depth_weight = 0.0F;
+  bool override_chin_width = false;
+  float chin_width_weight = 0.0F;
+  bool override_jaw_width = false;
+  float jaw_width_weight = 0.0F;
 };
 
 [[nodiscard]] std::string trim_nul(std::string text);

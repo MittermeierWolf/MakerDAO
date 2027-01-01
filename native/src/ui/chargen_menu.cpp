@@ -528,6 +528,17 @@ struct ChargenMenu::Impl {
   float mouth_lip_size_value = -2.0F;
   float mouth_width_value = -2.0F;
   float mouth_overbite_value = -2.0F;
+  float jaw_cheekbone_depth_value = -2.0F;
+  float jaw_cheekbone_width_value = -2.0F;
+  float jaw_cheek_shallow_full_value = -2.0F;
+  float jaw_cheekbone_height_value = -2.0F;
+  float jaw_cheek_width_value = -2.0F;
+  float jaw_brow_depth_value = -2.0F;
+  float jaw_brow_height_value = -2.0F;
+  float jaw_chin_height_value = -2.0F;
+  float jaw_chin_depth_value = -2.0F;
+  float jaw_chin_width_value = -2.0F;
+  float jaw_jaw_width_value = -2.0F;
   int lip_color_index = -2;
   float lip_intensity_value = -1.0F;
   int tattoo_index = -2;
@@ -974,6 +985,93 @@ struct ChargenMenu::Impl {
     return settings;
   }
 
+  struct JawSliderSpec {
+    std::string label;
+    float minimum = 0;
+    float maximum = 0;
+    float step = 1;
+    bool integer = true;
+    int kind = 0;
+  };
+
+  [[nodiscard]] std::vector<JawSliderSpec> jaw_slider_specs() const {
+    return {
+        {"Cheekbone Depth", -1.0F, 1.0F, 0.05F, false, 0},
+        {"Cheekbone Width", -1.0F, 1.0F, 0.05F, false, 1},
+        {"Cheek Shallow / Full", 0.0F, 1.0F, 0.05F, false, 2},
+        {"Cheekbone Height", -1.0F, 1.0F, 0.05F, false, 3},
+        {"Cheek Width", 0.0F, 1.0F, 0.05F, false, 4},
+        {"Brow Depth", -1.0F, 1.0F, 0.05F, false, 5},
+        {"Brow Height", -1.0F, 1.0F, 0.05F, false, 6},
+        {"Chin Height", -1.0F, 1.0F, 0.05F, false, 7},
+        {"Chin Depth", -1.0F, 1.0F, 0.05F, false, 8},
+        {"Chin Width", -1.0F, 1.0F, 0.05F, false, 9},
+        {"Jaw Width", -1.0F, 1.0F, 0.05F, false, 10},
+    };
+  }
+
+  [[nodiscard]] float jaw_slider_value(int kind) const {
+    switch (kind) {
+      case 0: return jaw_cheekbone_depth_value;
+      case 1: return jaw_cheekbone_width_value;
+      case 2: return jaw_cheek_shallow_full_value;
+      case 3: return jaw_cheekbone_height_value;
+      case 4: return jaw_cheek_width_value;
+      case 5: return jaw_brow_depth_value;
+      case 6: return jaw_brow_height_value;
+      case 7: return jaw_chin_height_value;
+      case 8: return jaw_chin_depth_value;
+      case 9: return jaw_chin_width_value;
+      default: return jaw_jaw_width_value;
+    }
+  }
+
+  void set_jaw_slider_value(int kind, float value) {
+    switch (kind) {
+      case 0: jaw_cheekbone_depth_value = value; break;
+      case 1: jaw_cheekbone_width_value = value; break;
+      case 2: jaw_cheek_shallow_full_value = value; break;
+      case 3: jaw_cheekbone_height_value = value; break;
+      case 4: jaw_cheek_width_value = value; break;
+      case 5: jaw_brow_depth_value = value; break;
+      case 6: jaw_brow_height_value = value; break;
+      case 7: jaw_chin_height_value = value; break;
+      case 8: jaw_chin_depth_value = value; break;
+      case 9: jaw_chin_width_value = value; break;
+      default: jaw_jaw_width_value = value; break;
+    }
+  }
+
+  void reset_jaw_overrides() {
+    jaw_cheekbone_depth_value = -2.0F;
+    jaw_cheekbone_width_value = -2.0F;
+    jaw_cheek_shallow_full_value = -2.0F;
+    jaw_cheekbone_height_value = -2.0F;
+    jaw_cheek_width_value = -2.0F;
+    jaw_brow_depth_value = -2.0F;
+    jaw_brow_height_value = -2.0F;
+    jaw_chin_height_value = -2.0F;
+    jaw_chin_depth_value = -2.0F;
+    jaw_chin_width_value = -2.0F;
+    jaw_jaw_width_value = -2.0F;
+  }
+
+  [[nodiscard]] ChargenJawSettings jaw_settings_array() const {
+    ChargenJawSettings settings;
+    settings.cheekbone_depth = jaw_cheekbone_depth_value;
+    settings.cheekbone_width = jaw_cheekbone_width_value;
+    settings.cheek_shallow_full = jaw_cheek_shallow_full_value;
+    settings.cheekbone_height = jaw_cheekbone_height_value;
+    settings.cheek_width = jaw_cheek_width_value;
+    settings.brow_depth = jaw_brow_depth_value;
+    settings.brow_height = jaw_brow_height_value;
+    settings.chin_height = jaw_chin_height_value;
+    settings.chin_depth = jaw_chin_depth_value;
+    settings.chin_width = jaw_chin_width_value;
+    settings.jaw_width = jaw_jaw_width_value;
+    return settings;
+  }
+
   [[nodiscard]] float skin_slider_value(int kind) const {
     switch (kind) {
       case 0:
@@ -1170,6 +1268,7 @@ struct ChargenMenu::Impl {
     reset_eyes_overrides();
     reset_nose_overrides();
     reset_mouth_overrides();
+    reset_jaw_overrides();
     bump();
   }
 
@@ -1541,6 +1640,7 @@ struct ChargenMenu::Impl {
     reset_eyes_overrides();
     reset_nose_overrides();
     reset_mouth_overrides();
+    reset_jaw_overrides();
     if (class_index < 0) {
       background_id = 0;
     } else if (!class_available_for_race(class_id(), race_id())) {
@@ -1590,6 +1690,7 @@ struct ChargenMenu::Impl {
         reset_eyes_overrides();
     reset_nose_overrides();
     reset_mouth_overrides();
+    reset_jaw_overrides();
         if (!name_edited) {
           refresh_name_default();
         }
@@ -1612,6 +1713,7 @@ struct ChargenMenu::Impl {
     reset_eyes_overrides();
     reset_nose_overrides();
     reset_mouth_overrides();
+    reset_jaw_overrides();
     if (!name_edited) {
       refresh_name_default();
     }
@@ -2088,6 +2190,16 @@ struct ChargenMenu::Impl {
             return hit;
           }
         }
+      } else if (appearance_group == 6) {
+        const auto specs = jaw_slider_specs();
+        for (std::size_t i = 0; i < specs.size(); ++i) {
+          const Rect row{700.0, 86.0 + static_cast<double>(i) * 34.0, 260.0, 30.0};
+          if (row.contains(sx, sy)) {
+            hit.type = ChargenHitType::AppearanceSlider;
+            hit.index = static_cast<int>(i);
+            return hit;
+          }
+        }
       } else if (appearance_group == 8) {
         for (int i = 0; i < 7; ++i) {
           const Rect row{700.0, 86.0 + i * 34.0, 260.0, 30.0};
@@ -2402,6 +2514,17 @@ struct ChargenMenu::Impl {
                     std::round((value - spec.minimum) / spec.step) * spec.step;
             value = std::clamp(value, spec.minimum, spec.maximum);
             set_mouth_slider_value(spec.kind, value);
+            bump();
+          }
+        } else if (appearance_group == 6) {
+          const auto specs = jaw_slider_specs();
+          if (hit.index >= 0 && hit.index < static_cast<int>(specs.size())) {
+            const auto& spec = specs[static_cast<std::size_t>(hit.index)];
+            float value = spec.minimum + static_cast<float>(t) * (spec.maximum - spec.minimum);
+            value = spec.minimum +
+                    std::round((value - spec.minimum) / spec.step) * spec.step;
+            value = std::clamp(value, spec.minimum, spec.maximum);
+            set_jaw_slider_value(spec.kind, value);
             bump();
           }
         } else if (appearance_group == 8 && hit.index >= 0 && hit.index < 7) {
@@ -3040,6 +3163,45 @@ struct ChargenMenu::Impl {
         }
         d.text(slider_face, shown, 888.0, row_y + 21.0, active ? kGoldBright : kCream, 0);
       }
+    } else if (appearance_group == 6) {
+      const FontFace& slider_face = body_face(12, last_scale);
+      const double track_x = 710.0;
+      const double track_w = 170.0;
+      const auto specs = jaw_slider_specs();
+      for (std::size_t i = 0; i < specs.size(); ++i) {
+        const double row_y = 86.0 + static_cast<double>(i) * 34.0;
+        const bool active = hover.type == ChargenHitType::AppearanceSlider &&
+                            hover.index == static_cast<int>(i);
+        if (active) {
+          d.fill_rect(580.0, row_y, 390.0, 30.0,
+                      std::array<std::uint8_t, 4>{28, 24, 17, 190}.data());
+        }
+        const auto& spec = specs[i];
+        const float raw = jaw_slider_value(spec.kind);
+        const bool preset_default = raw < -1.5F;
+        const float value = preset_default ? spec.minimum : raw;
+        const double t = spec.maximum > spec.minimum
+                             ? static_cast<double>(std::clamp(
+                                   (value - spec.minimum) / (spec.maximum - spec.minimum),
+                                   0.0F, 1.0F))
+                             : 0.0;
+        d.text(slider_face, spec.label, 580.0, row_y + 21.0,
+               active ? kGoldBright : kGold, 0);
+        d.fill_rect(track_x, row_y + 12.0, track_w, 7.0,
+                    std::array<std::uint8_t, 4>{52, 44, 32, 230}.data());
+        d.stroke_rect(track_x, row_y + 12.0, track_w, 7.0, kPanelLine, 1.0);
+        d.fill_rect(track_x + t * track_w - 4.0, row_y + 5.0, 8.0, 21.0,
+                    active ? kGoldBright : kGold);
+        std::string shown;
+        if (preset_default) {
+          shown = "Preset";
+        } else {
+          char buffer[16];
+          std::snprintf(buffer, sizeof(buffer), "%+.2f", static_cast<double>(raw));
+          shown = buffer;
+        }
+        d.text(slider_face, shown, 884.0, row_y + 21.0, active ? kGoldBright : kCream, 0);
+      }
     } else if (appearance_group == 8) {
       const FontFace& slider_face = body_face(12, last_scale);
       const double track_x = 710.0;
@@ -3459,6 +3621,7 @@ void ChargenMenu::reset() {
   s.reset_eyes_overrides();
   s.reset_nose_overrides();
   s.reset_mouth_overrides();
+  s.reset_jaw_overrides();
   s.voice_preview_pending = false;
   s.portrait = {};
   s.body_preview = {};
@@ -3556,6 +3719,9 @@ ChargenNoseSettings ChargenMenu::appearance_nose_settings() const {
 ChargenMouthSettings ChargenMenu::appearance_mouth_settings() const {
   return impl_->mouth_settings_array();
 }
+ChargenJawSettings ChargenMenu::appearance_jaw_settings() const {
+  return impl_->jaw_settings_array();
+}
 int ChargenMenu::hovered_ability_id() const {
   return impl_->hover.type == ChargenHitType::Ability ? impl_->hover.index : 0;
 }
@@ -3610,6 +3776,7 @@ bool ChargenMenu::take_selection(ChargenSelection& out) const {
   out.eyes = impl_->eyes_settings_array();
   out.nose = impl_->nose_settings_array();
   out.mouth = impl_->mouth_settings_array();
+  out.jaw = impl_->jaw_settings_array();
   return out.gender_id != 0 && out.race_id != 0 && out.class_id != 0 && out.background_id != 0;
 }
 void ChargenMenu::consume_start() { impl_->start_pending = false; }

@@ -87,6 +87,22 @@ struct ChargenMouthSettings {
   float overbite_underbite = -2.0F;
 };
 
+/// Jaw/Cheeks-group slider choices; -2 means "untouched, keep the preset's
+/// value". cheek_shallow_full and cheek_width are 0..1; the rest are -1..1.
+struct ChargenJawSettings {
+  float cheekbone_depth = -2.0F;
+  float cheekbone_width = -2.0F;
+  float cheek_shallow_full = -2.0F;
+  float cheekbone_height = -2.0F;
+  float cheek_width = -2.0F;
+  float brow_depth = -2.0F;
+  float brow_height = -2.0F;
+  float chin_height = -2.0F;
+  float chin_depth = -2.0F;
+  float chin_width = -2.0F;
+  float jaw_width = -2.0F;
+};
+
 struct ChargenSelection {
   int gender_id = 0;
   int race_id = 0;
@@ -121,6 +137,7 @@ struct ChargenSelection {
   ChargenEyesSettings eyes;
   ChargenNoseSettings nose;
   ChargenMouthSettings mouth;
+  ChargenJawSettings jaw;
 };
 
 /// A single visible ability icon in the Skills / Spells-Talents grid.
@@ -254,6 +271,8 @@ class ChargenMenu {
   [[nodiscard]] ChargenNoseSettings appearance_nose_settings() const;
   /// Current Mouth-group slider choices (Appearance group 5).
   [[nodiscard]] ChargenMouthSettings appearance_mouth_settings() const;
+  /// Current Jaw/Cheeks-group slider choices (Appearance group 6).
+  [[nodiscard]] ChargenJawSettings appearance_jaw_settings() const;
   [[nodiscard]] int hovered_ability_id() const;
   [[nodiscard]] int selected_ability_id() const;
 

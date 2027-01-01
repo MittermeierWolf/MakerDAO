@@ -155,6 +155,36 @@ void test_mouth_hero_morph_spec_parses() {
         morph.overbite_underbite_weight > -0.41F);
 }
 
+void test_jaw_hero_morph_spec_parses() {
+  const auto parsed = parse(
+      {"--area", "test", "--player", "p.utc", "--hero-morph",
+       "-|-|-|-|-2|-2|-|-|-|-|-|-|-|-|-|-|-|-|-|-|-|-|-|-|-|-|-|-|-|-|-|-|-|-|-|-|-|-|-|0.8|-0.6|0.4|0.7|0.5|-0.3|0.9|0.2|-0.5|0.1|-0.8"});
+  CHECK(parsed.ok);
+  const auto& m = parsed.options.hero_morph;
+  CHECK(m.override_cheekbone_depth && m.cheekbone_depth_weight > 0.79F &&
+        m.cheekbone_depth_weight < 0.81F);
+  CHECK(m.override_cheekbone_width && m.cheekbone_width_weight < -0.59F &&
+        m.cheekbone_width_weight > -0.61F);
+  CHECK(m.override_cheek_shallow_full && m.cheek_shallow_full_weight > 0.39F &&
+        m.cheek_shallow_full_weight < 0.41F);
+  CHECK(m.override_cheekbone_height && m.cheekbone_height_weight > 0.69F &&
+        m.cheekbone_height_weight < 0.71F);
+  CHECK(m.override_cheek_width && m.cheek_width_weight > 0.49F &&
+        m.cheek_width_weight < 0.51F);
+  CHECK(m.override_brow_depth && m.brow_depth_weight < -0.29F &&
+        m.brow_depth_weight > -0.31F);
+  CHECK(m.override_brow_height && m.brow_height_weight > 0.89F &&
+        m.brow_height_weight < 0.91F);
+  CHECK(m.override_chin_height && m.chin_height_weight > 0.19F &&
+        m.chin_height_weight < 0.21F);
+  CHECK(m.override_chin_depth && m.chin_depth_weight < -0.49F &&
+        m.chin_depth_weight > -0.51F);
+  CHECK(m.override_chin_width && m.chin_width_weight > 0.09F &&
+        m.chin_width_weight < 0.11F);
+  CHECK(m.override_jaw_width && m.jaw_width_weight < -0.79F &&
+        m.jaw_width_weight > -0.81F);
+}
+
 void test_hero_morph_spec_removes_beard_and_rejects_out_of_range() {
   const auto parsed = parse({"--area", "test", "--player", "p.utc",
                              "--hero-morph", "-|none|-|-|-1|0"});
@@ -180,6 +210,7 @@ int main() {
     test_eye_hero_morph_spec_parses();
     test_nose_hero_morph_spec_parses();
     test_mouth_hero_morph_spec_parses();
+    test_jaw_hero_morph_spec_parses();
     test_hero_morph_spec_removes_beard_and_rejects_out_of_range();
   });
 }

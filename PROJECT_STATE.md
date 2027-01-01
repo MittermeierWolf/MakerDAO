@@ -974,6 +974,18 @@ width=1.00 overbite=-1.00`), ctest 56/56, pytest 529/20 skipped. Details in
 `docs/native/phase-159-chargen-mouth-sliders.md` and
 `docs/reverse-engineering/phase-159-mouth-sliders.md`.
 
+## Phase 160 — Jaw/Cheeks-group shape sliders
+
+Appearance group 6 (`Jaw / Cheeks`) now has eleven rows (Cheekbone Depth/Width,
+Cheek Shallow / Full 0..1 inverted, Cheekbone Height, Cheek Width 0..1, Brow
+Depth/Height, Chin Height/Depth/Width, Jaw Width) wired to face morph-target
+overrides using GUIPaperdoll ids 11..21 scale tables; `--hero-morph` extends to
+50 tokens (39 + 11 jaw weights) and save `DMORPH1` envelopes persist them.
+Verified real-install chargen shots (`jaw sliders: ... jaw_width=1.00`) and
+vision-intact face/portrait; ctest 56/56, pytest 529/20 skipped. Details in
+`docs/native/phase-160-chargen-jaw-sliders.md` and
+`docs/reverse-engineering/phase-160-jaw-sliders.md`.
+
 ## Next Move
 
 1. Real combat follow-up (phases 94/95 targeting, hover glow, 1-point contact,

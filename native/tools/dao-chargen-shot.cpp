@@ -183,10 +183,11 @@ int main(int argc, char** argv) {
     const auto eyes_settings = menu.appearance_eyes_settings();
     const auto nose_settings = menu.appearance_nose_settings();
     const auto mouth_settings = menu.appearance_mouth_settings();
+    const auto jaw_settings = menu.appearance_jaw_settings();
     const auto& chargen_data = menu.data();
     const auto morph_overrides = dao::tools::chargen_morph_overrides(
         chargen_data, race, gender, menu.selected_background(), hair_sliders, skin_settings,
-        eyes_settings, nose_settings, mouth_settings);
+        eyes_settings, nose_settings, mouth_settings, jaw_settings);
     char portrait_key_buffer[256];
     std::snprintf(portrait_key_buffer, sizeof(portrait_key_buffer),
                   "%d:%d:%s:%.4f:%.4f:%.4f:%.4f:%.4f:%d:%.4f", race, gender, preset.c_str(),
@@ -389,6 +390,33 @@ int main(int argc, char** argv) {
     std::printf("mouth sliders: height=%.2f lip_size=%.2f width=%.2f overbite=%.2f\n",
                 static_cast<double>(mo.height), static_cast<double>(mo.lip_size),
                 static_cast<double>(mo.width), static_cast<double>(mo.overbite_underbite));
+  }
+  // Jaw / Cheeks group: show the eleven rows and exercise each slider.
+  menu.click(471, 86 + 6 * 34 + 16);  // Jaw / Cheeks group
+  shot("appearance_jaw_group");
+  menu.click(710 + 170, 86 + 0 * 34 + 15);   // Cheekbone Depth -> +1
+  menu.click(710, 86 + 1 * 34 + 15);         // Cheekbone Width -> -1
+  menu.click(710, 86 + 2 * 34 + 15);         // Cheek Shallow / Full -> 0
+  menu.click(710 + 170, 86 + 3 * 34 + 15);   // Cheekbone Height -> +1
+  menu.click(710 + 170, 86 + 4 * 34 + 15);   // Cheek Width -> 1
+  menu.click(710, 86 + 5 * 34 + 15);         // Brow Depth -> -1
+  menu.click(710 + 170, 86 + 6 * 34 + 15);   // Brow Height -> +1
+  menu.click(710, 86 + 7 * 34 + 15);         // Chin Height -> -1
+  menu.click(710 + 170, 86 + 8 * 34 + 15);   // Chin Depth -> +1
+  menu.click(710, 86 + 9 * 34 + 15);         // Chin Width -> -1
+  menu.click(710 + 170, 86 + 10 * 34 + 15);  // Jaw Width -> +1
+  shot("appearance_jaw_changed");
+  {
+    const auto jw = menu.appearance_jaw_settings();
+    std::printf("jaw sliders: cheekbone_depth=%.2f cheekbone_width=%.2f shallow_full=%.2f "
+                "cheekbone_height=%.2f cheek_width=%.2f brow_depth=%.2f brow_height=%.2f "
+                "chin_height=%.2f chin_depth=%.2f chin_width=%.2f jaw_width=%.2f\n",
+                static_cast<double>(jw.cheekbone_depth), static_cast<double>(jw.cheekbone_width),
+                static_cast<double>(jw.cheek_shallow_full),
+                static_cast<double>(jw.cheekbone_height), static_cast<double>(jw.cheek_width),
+                static_cast<double>(jw.brow_depth), static_cast<double>(jw.brow_height),
+                static_cast<double>(jw.chin_height), static_cast<double>(jw.chin_depth),
+                static_cast<double>(jw.chin_width), static_cast<double>(jw.jaw_width));
   }
   // Portrait group: show slider rows and exercise a camera/backdrop change.
   menu.click(471, 86 + 8 * 34 + 16);  // Portrait group

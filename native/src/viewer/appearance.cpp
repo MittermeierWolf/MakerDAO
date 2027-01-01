@@ -840,6 +840,15 @@ void apply_face_pair_slider(HeadMorph& morph, const char* negative_name,
   }
 }
 
+void apply_face_positive_slider(HeadMorph& morph, const char* target_name, float weight) {
+  const float old = take_model_weight(morph, target_name);
+  add_model_weight(morph, "UH_UHM_BASa_0", old);
+  if (weight > 0.0F) {
+    add_model_weight(morph, target_name, weight);
+    add_model_weight(morph, "UH_UHM_BASa_0", -weight);
+  }
+}
+
 void apply_nose_shape_override(HeadMorph& morph, const std::string& selected_target,
                                float selected_weight) {
   static constexpr const char* kNoseShapes[6][6] = {
@@ -1094,6 +1103,48 @@ void apply_head_morph_overrides(const ResourceManager& manager,
   if (overrides.override_overbite_underbite) {
     apply_face_pair_slider(morph, "UH_MTH_12a_0", "UH_MTH_13a_0",
                            overrides.overbite_underbite_weight);
+  }
+  if (overrides.override_cheekbone_depth) {
+    apply_face_pair_slider(morph, "UH_CHK_01a_0", "UH_CHK_06a_0",
+                           overrides.cheekbone_depth_weight);
+  }
+  if (overrides.override_cheekbone_width) {
+    apply_face_pair_slider(morph, "UH_CHK_02a_0", "UH_CHK_03a_0",
+                           overrides.cheekbone_width_weight);
+  }
+  if (overrides.override_cheek_shallow_full) {
+    apply_face_positive_slider(morph, "UH_CHK_07a_0", overrides.cheek_shallow_full_weight);
+  }
+  if (overrides.override_cheekbone_height) {
+    apply_face_pair_slider(morph, "UH_CHK_13a_0", "UH_CHK_08a_0",
+                           overrides.cheekbone_height_weight);
+  }
+  if (overrides.override_cheek_width) {
+    apply_face_positive_slider(morph, "UH_CHK_04a_0", overrides.cheek_width_weight);
+  }
+  if (overrides.override_brow_depth) {
+    apply_face_pair_slider(morph, "UH_BRW_02a_0", "UH_BRW_01a_0",
+                           overrides.brow_depth_weight);
+  }
+  if (overrides.override_brow_height) {
+    apply_face_pair_slider(morph, "UH_BRW_05a_0", "UH_BRW_04a_0",
+                           overrides.brow_height_weight);
+  }
+  if (overrides.override_chin_height) {
+    apply_face_pair_slider(morph, "UH_JAW_02a_0", "UH_JAW_06a_0",
+                           overrides.chin_height_weight);
+  }
+  if (overrides.override_chin_depth) {
+    apply_face_pair_slider(morph, "UH_JAW_03a_0", "UH_JAW_04a_0",
+                           overrides.chin_depth_weight);
+  }
+  if (overrides.override_chin_width) {
+    apply_face_pair_slider(morph, "UH_JAW_05a_0", "UH_JAW_07a_0",
+                           overrides.chin_width_weight);
+  }
+  if (overrides.override_jaw_width) {
+    apply_face_pair_slider(morph, "UH_JAW_09a_0", "UH_JAW_10a_0",
+                           overrides.jaw_width_weight);
   }
   prune_zero_weights(morph);
 }

@@ -949,6 +949,44 @@ void test_appearance_mouth_sliders() {
   CHECK(cleared.width == -2.0F && cleared.overbite_underbite == -2.0F);
 }
 
+void test_appearance_jaw_sliders() {
+  ChargenMenu menu;
+  menu.set_data(make_data());
+  menu.reset();
+  click_race_icon(menu, 2, 0);
+  click_next(menu);
+  CHECK(menu.screen() == ChargenScreen::Appearance);
+  menu.click(471.0, 86.0 + 6.0 * 34.0 + 16.0);
+  CHECK(menu.selected_appearance_group() == 6);
+  const auto defaults = menu.appearance_jaw_settings();
+  CHECK(defaults.cheekbone_depth == -2.0F && defaults.jaw_width == -2.0F);
+  const double track_x = 710.0;
+  const double track_w = 170.0;
+  const auto row_y = [](int row) { return 86.0 + row * 34.0 + 15.0; };
+  menu.click(track_x + track_w, row_y(0));  // Cheekbone Depth +1
+  menu.click(track_x, row_y(1));            // Cheekbone Width -1
+  menu.click(track_x, row_y(2));            // Cheek Shallow / Full 0
+  menu.click(track_x + track_w, row_y(3));  // Cheekbone Height +1
+  menu.click(track_x + track_w, row_y(4));  // Cheek Width 1
+  menu.click(track_x, row_y(5));            // Brow Depth -1
+  menu.click(track_x + track_w, row_y(6));  // Brow Height +1
+  menu.click(track_x, row_y(7));            // Chin Height -1
+  menu.click(track_x + track_w, row_y(8));  // Chin Depth +1
+  menu.click(track_x, row_y(9));            // Chin Width -1
+  menu.click(track_x + track_w, row_y(10)); // Jaw Width +1
+  const auto jaw = menu.appearance_jaw_settings();
+  CHECK(jaw.cheekbone_depth == 1.0F && jaw.cheekbone_width == -1.0F);
+  CHECK(jaw.cheek_shallow_full > -0.01F && jaw.cheek_shallow_full < 0.01F);
+  CHECK(jaw.cheekbone_height == 1.0F && jaw.cheek_width == 1.0F);
+  CHECK(jaw.brow_depth == -1.0F && jaw.brow_height == 1.0F);
+  CHECK(jaw.chin_height == -1.0F && jaw.chin_depth == 1.0F);
+  CHECK(jaw.chin_width == -1.0F && jaw.jaw_width == 1.0F);
+  menu.click(471.0, 86.0 + 0.0 * 34.0 + 16.0);
+  menu.key_right();
+  const auto cleared = menu.appearance_jaw_settings();
+  CHECK(cleared.cheekbone_depth == -2.0F && cleared.jaw_width == -2.0F);
+}
+
 void test_mage_uses_spells() {
   ChargenMenu menu;
   menu.set_data(make_data());
@@ -996,5 +1034,6 @@ int main() {
                          {"appearance-eyes-sliders", test_appearance_eyes_sliders},
                          {"appearance-nose-sliders", test_appearance_nose_sliders},
                          {"appearance-mouth-sliders", test_appearance_mouth_sliders},
+                         {"appearance-jaw-sliders", test_appearance_jaw_sliders},
                          {"mage-spells", test_mage_uses_spells}});
 }
