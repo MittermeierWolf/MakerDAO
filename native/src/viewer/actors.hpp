@@ -73,6 +73,8 @@ namespace dao::viewer {
       dao::render::Texture tint_mask;
       bool alpha_test = false;
       int tint_class = 0;
+      bool cast_shadow = false;
+      bool receive_shadow = false;
       float hinge_x = 0.0F;
       std::string channel;  ///< animation node name without ``_rotation``
       float tint[4] = {1.0F, 1.0F, 1.0F, 1.0F};
@@ -267,6 +269,10 @@ namespace dao::viewer {
           item.tint_mask = leaf.tint_mask.width > 0 ? &leaf.tint_mask : nullptr;
           item.lit = std::getenv("DAO_UNLIT") == nullptr;
           item.alpha_test = leaf.alpha_test;
+          item.cast_shadow = leaf.cast_shadow &&
+                             (scene_sun_enabled() ||
+                              std::getenv("DAO_SHADOW_STATIC_INTERIOR") != nullptr);
+          item.receive_shadow = leaf.receive_shadow;
           item.debug_name = mesh_name.c_str();
           std::copy(std::begin(leaf.tint), std::end(leaf.tint), item.tint);
           item.tint_luminance = leaf.tint_luminance;
@@ -808,6 +814,8 @@ namespace dao::viewer {
         item.specular_mult = material.specular_mult;
         item.lit = std::getenv("DAO_UNLIT") == nullptr && !batch.unlit && !batch.lightmapped;
         item.alpha_test = material.alpha_test;
+        item.cast_shadow = batch.cast_shadow;
+        item.receive_shadow = batch.receive_shadow;
         item.debug_name = material_name.c_str();
         std::copy(std::begin(batch.tint), std::end(batch.tint), item.tint);
         item.tint_luminance = batch.tint_luminance;
@@ -1374,6 +1382,9 @@ namespace dao::viewer {
         item.mesh = &live[index];
         item.transform = combined;
         item.normals = normal_matrix;
+        // Shadow casters need the model->world matrix even when the actor has
+        // no character light set (exterior areas skip the world-lit path).
+        item.world = world;
         if (hover_glow_enabled) {
           // CCreature::SetGlow(1): g_glowColorFriendly {120,100,50}/255 for a
           // non-hostile creature and g_glowColorHostile {130,40,40}/255 for a

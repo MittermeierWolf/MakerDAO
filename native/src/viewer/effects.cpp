@@ -216,7 +216,7 @@ void collect_fx_emitters(const dao::gff4::Struct4& structure,
   if (bytes.size() < 16) {
     return settings;
   }
-  dao::gff4::LabelSet labels{3025, 3150, 3152, 22500};
+  dao::gff4::LabelSet labels{3122, 3148, 3149, 3025, 3150, 3152, 22500};
   for (const std::uint32_t label : {22519u, 22520u, 22521u, 22522u, 22523u, 22524u, 22525u,
                                     22526u, 22527u, 22528u, 22529u, 22530u, 22531u, 22532u,
                                     22533u, 22534u, 22535u}) {
@@ -234,6 +234,21 @@ void collect_fx_emitters(const dao::gff4::Struct4& structure,
     }
     settings.sun_direction = fx_vector3(document.top_level->get(3150), settings.sun_direction);
     settings.sun_color = fx_vector3(document.top_level->get(3152), settings.sun_color);
+    settings.sun_color_char = fx_vector3(document.top_level->get(3149), settings.sun_color);
+    if (const auto* field = document.top_level->get(3122)) {
+      if (field->value.kind == dao::gff4::ValueKind::integer) {
+        settings.is_chunk = field->value.integer != 0;
+      } else if (field->value.kind == dao::gff4::ValueKind::number) {
+        settings.is_chunk = field->value.number != 0.0;
+      }
+    }
+    if (const auto* field = document.top_level->get(3148)) {
+      if (field->value.kind == dao::gff4::ValueKind::integer) {
+        settings.sun_can_be_occluded = field->value.integer != 0;
+      } else if (field->value.kind == dao::gff4::ValueKind::number) {
+        settings.sun_can_be_occluded = field->value.number != 0.0;
+      }
+    }
     if (const auto* atmo_field = document.top_level->get(22500);
         atmo_field != nullptr && atmo_field->value.structure) {
       const auto& atmo = *atmo_field->value.structure;

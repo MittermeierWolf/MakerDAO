@@ -30,6 +30,10 @@ constexpr std::uint32_t kMaterial = 6001;
 constexpr std::uint32_t kSuffix = 6004;
 constexpr std::uint32_t kSubmesh = 6006;  // sub-mesh name, matches a chunk name
 constexpr std::uint32_t kBonePalette = 6255;
+constexpr std::uint32_t kCastRuntimeShadow = 6176;
+constexpr std::uint32_t kCastBakedShadow = 6177;
+constexpr std::uint32_t kReceiveBakedShadow = 6301;
+constexpr std::uint32_t kReceiveRuntimeShadow = 6304;
 constexpr std::uint32_t kNodeBone = 6254;
 constexpr std::uint32_t kNodeChildren = 6999;
 constexpr std::uint32_t kTrslValue = 6047;
@@ -475,6 +479,10 @@ ModelHierarchy parse_mmh(std::span<const std::byte> data, std::string source) {
     submesh.group = optional_text(*node, kName);
     submesh.material = optional_text(*node, kMaterial);
     submesh.suffix = optional_text(*node, kSuffix);
+    submesh.cast_runtime_shadow = integer_of(*node, kCastRuntimeShadow, 0) != 0;
+    submesh.cast_baked_shadow = integer_of(*node, kCastBakedShadow, 0) != 0;
+    submesh.receive_runtime_shadow = integer_of(*node, kReceiveRuntimeShadow, 0) != 0;
+    submesh.receive_baked_shadow = integer_of(*node, kReceiveBakedShadow, 0) != 0;
     if (const auto* trsl = child_struct(*node, "trsl")) {
       const auto value = vector4_of(*trsl, kTrslValue);
       submesh.translation = {value[0], value[1], value[2]};
@@ -506,6 +514,10 @@ ModelHierarchy parse_mmh(std::span<const std::byte> data, std::string source) {
     for (const auto bone : submesh.bone_palette) {
       digest.u32(bone);
     }
+    digest.u32((submesh.cast_runtime_shadow ? 1U : 0U) |
+               (submesh.cast_baked_shadow ? 2U : 0U) |
+               (submesh.receive_runtime_shadow ? 4U : 0U) |
+               (submesh.receive_baked_shadow ? 8U : 0U));
   }
   hierarchy.digest = digest.value();
   return hierarchy;
@@ -592,9 +604,15 @@ RenderModel build_render_model(const Mesh& mesh, const ModelHierarchy& hierarchy
   model.mesh_name = hierarchy.mesh_name;
   model.submeshes.reserve(mesh.chunks.size());
   for (const auto& chunk : mesh.chunks) {
-    const auto* material = hierarchy.material_for(chunk.name);
-    model.submeshes.push_back(
-        assemble_chunk(chunk, material == nullptr ? std::string{} : *material));
+    const auto* source = hierarchy.submesh_for(chunk.name);
+    auto submesh = assemble_chunk(chunk, source == nullptr ? std::string{} : source->material);
+    if (source != nullptr) {
+      submesh.cast_runtime_shadow = source->cast_runtime_shadow;
+      submesh.cast_baked_shadow = source->cast_baked_shadow;
+      submesh.receive_runtime_shadow = source->receive_runtime_shadow;
+      submesh.receive_baked_shadow = source->receive_baked_shadow;
+    }
+    model.submeshes.push_back(std::move(submesh));
   }
 
   hash::Fnv1a64 digest;
@@ -604,6 +622,10 @@ RenderModel build_render_model(const Mesh& mesh, const ModelHierarchy& hierarchy
   for (const auto& submesh : model.submeshes) {
     digest.str(submesh.name);
     digest.str(submesh.material);
+    digest.u32((submesh.cast_runtime_shadow ? 1U : 0U) |
+               (submesh.cast_baked_shadow ? 2U : 0U) |
+               (submesh.receive_runtime_shadow ? 4U : 0U) |
+               (submesh.receive_baked_shadow ? 8U : 0U));
     digest.u32(static_cast<std::uint32_t>(submesh.vertices.size()));
     for (const auto& vertex : submesh.vertices) {
       const float values[10] = {vertex.px, vertex.py, vertex.pz, vertex.nx, vertex.ny,

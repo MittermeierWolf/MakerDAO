@@ -56,6 +56,13 @@ struct RoomLayout {
   std::string entry;
   std::optional<std::array<double, 3>> position;
   std::optional<std::array<double, 4>> orientation;
+  /// ``3055``: ``EnvRoomDynShadowEnabled``.
+  std::optional<bool> dyn_shadow_enabled;
+  /// ``3054``: ``EnvRoomDynShadowDirection`` (area Z-up direction, implicit w=0).
+  std::optional<std::array<double, 3>> dyn_shadow_direction;
+  /// ``3107``: ``DynamicShadowVectorGame`` (xyz + w; w == 1 means the
+  /// direction points from the player to the xyz focus point).
+  std::optional<std::array<double, 4>> dyn_shadow_dynamic_vector;
   std::vector<RoomModel> models;
   FogInfo fog;
   std::string scatter_prototype;

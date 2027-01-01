@@ -252,6 +252,26 @@ struct DrawItem {
   Blend blend = Blend::Opaque;
   /// Screen-space overlays sit on top of the 3D pass and must not be depth-tested.
   bool depth_test = true;
+  /// Runtime shadow participation (``mshh`` flags 6176 cast / 6304 receive).
+  /// Only used by backends that implement the retail shadow-map passes; the
+  /// shader gate (``receive_shadow`` into w) is independent of lighting intent.
+  bool cast_shadow = false;
+  bool receive_shadow = false;
+};
+
+/// Retail dynamic shadow-map settings for one frame (``ShadowMaps``: near/far
+/// partitions, ``LightManagerDefault::PrepareFrame`` light direction).
+struct ShadowSettings {
+  bool enabled = false;
+  /// Light travel direction in render space (Y-up), normalised by the caller.
+  float direction[3] = {0.0F, -1.0F, 0.0F};
+  /// View-projection of the main camera; slice planes and near-end plane are
+  /// derived from it (retail: camera near, slice end 7/20 per detail level).
+  Mat4 view_projection{};
+  float near_end = 7.0F;
+  float far_end = 20.0F;
+  int map_size = 512;
+  float blur_width = 0.35F;
 };
 
 /// One instance of a mesh: its placement and (optionally) its own bone palette.
@@ -299,6 +319,13 @@ class Backend {
   /// Apply display/post-processing settings (Video options). Backends that do
   /// not implement the chain ignore this; Vulkan applies it on the next frame.
   virtual void set_render_settings(const RenderSettings& settings) {
+    static_cast<void>(settings);
+  }
+
+  /// Arm the retail dynamic shadow-map passes for the next frame (called by
+  /// the viewer before ``begin_frame``). Backends without shadow maps ignore
+  /// it; the software reference keeps its legacy path.
+  virtual void set_shadow_settings(const ShadowSettings& settings) {
     static_cast<void>(settings);
   }
 

@@ -1,5 +1,7 @@
 #include "viewer/scene_draw.hpp"
 
+#include "viewer/lighting.hpp"
+
 namespace dao::viewer {
 
 // Draw all `fxe_*` effect emitters (fire/dust/fog/sun-beam cards) for one frame.
@@ -202,6 +204,78 @@ void draw_area_scene(SceneDrawState& state, const dao::render::Mat4& view_projec
     std::fprintf(stderr, "draw_scene eye=%g,%g,%g target=%g,%g,%g items=%zu\n", eye_render[0],
                  eye_render[1], eye_render[2], target_render[0], target_render[1], target_render[2],
                  items.size());
+  }
+  {
+    // Retail dynamic shadow map settings (ShadowMaps + LightManagerDefault):
+    // direction from the active room's dynShadow record or the exterior ARL
+    // sunlight, slices from the detail level (camera near / 7 / 20 default).
+    dao::render::ShadowSettings shadow{};
+    shadow.view_projection = view_projection;
+    int detail = 2;
+    if (const char* env = std::getenv("DAO_SHADOW_DETAIL")) {
+      try {
+        detail = std::stoi(env);
+      } catch (const std::exception&) {
+        detail = 2;
+      }
+    }
+    switch (detail) {
+      case 1:
+        shadow.near_end = 5.0F;
+        shadow.far_end = 15.0F;
+        shadow.map_size = 512;
+        break;
+      case 3:
+        shadow.near_end = 10.0F;
+        shadow.far_end = 30.0F;
+        shadow.map_size = 1024;
+        break;
+      default:
+        shadow.near_end = 7.0F;
+        shadow.far_end = 20.0F;
+        shadow.map_size = 512;
+        break;
+    }
+    shadow.blur_width = 0.35F;
+    if (detail <= 0 || std::getenv("DAO_NO_SHADOWS") != nullptr ||
+        std::getenv("DAO_UNLIT") != nullptr) {
+      shadow.enabled = false;
+    } else {
+      std::array<float, 3> focus_area{};
+      if (state.walk_body.has_value() && state.walk_body->ready()) {
+        const auto position = state.walk_body->position();
+        focus_area = {static_cast<float>(position[0]), static_cast<float>(position[1]),
+                      static_cast<float>(position[2])};
+      } else if (player_body.active && !suppress_player_body) {
+        focus_area = {static_cast<float>(player_body.position[0]),
+                      static_cast<float>(player_body.position[1]),
+                      static_cast<float>(player_body.position[2])};
+      } else {
+        // target_render (Y-up) -> area (Z-up): (rx, ry, rz) -> (rx, -rz, ry).
+        focus_area = {static_cast<float>(target_render[0]),
+                      static_cast<float>(-target_render[2]),
+                      static_cast<float>(target_render[1])};
+      }
+      const std::array<float, 3> focus_render{focus_area[0], focus_area[2], -focus_area[1]};
+      std::array<float, 3> direction{};
+      if (active_shadow_direction(focus_area, focus_render, direction)) {
+        shadow.enabled = true;
+        shadow.direction[0] = direction[0];
+        shadow.direction[1] = direction[1];
+        shadow.direction[2] = direction[2];
+      }
+    }
+    static const bool shadow_debug = std::getenv("DAO_SHADOW_DEBUG") != nullptr;
+    if (shadow_debug) {
+      static int shadow_prints = 0;
+      if (shadow_prints < 8) {
+        std::fprintf(stderr, "shadow enabled=%d dir=%g,%g,%g near=%g far=%g size=%d\n",
+                     shadow.enabled ? 1 : 0, shadow.direction[0], shadow.direction[1],
+                     shadow.direction[2], shadow.near_end, shadow.far_end, shadow.map_size);
+        ++shadow_prints;
+      }
+    }
+    backend.set_shadow_settings(shadow);
   }
   backend.begin_frame(render_width, render_height, dao::render::Color{24, 26, 30, 255});
   if (has_sky && std::getenv("DAO_NO_SKY") == nullptr) {

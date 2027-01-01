@@ -42,6 +42,10 @@ MSHH_MATERIAL = 6001
 MSHH_SUFFIX = 6004  # texture variant suffix (e.g. "_du8")
 MSHH_SUBMESH = 6006  # sub-mesh name, matches a .msh chunk name
 MSHH_BONE_PALETTE = 6255
+MSHH_CAST_RUNTIME_SHADOW = 6176
+MSHH_CAST_BAKED_SHADOW = 6177
+MSHH_RECEIVE_BAKED_SHADOW = 6301
+MSHH_RECEIVE_RUNTIME_SHADOW = 6304
 
 NODE_NAME = 6000
 NODE_BONE = 6254
@@ -63,6 +67,10 @@ class ModelSubmesh:
     bone_palette: tuple[int, ...]  # 6255: blend index -> skeleton bone
     translation: tuple[float, float, float] = (0.0, 0.0, 0.0)
     rotation: tuple[float, float, float, float] = (0.0, 0.0, 0.0, 1.0)
+    cast_runtime_shadow: bool = False
+    cast_baked_shadow: bool = False
+    receive_runtime_shadow: bool = False
+    receive_baked_shadow: bool = False
 
     def to_dict(self) -> dict[str, object]:
         return {
@@ -70,6 +78,10 @@ class ModelSubmesh:
             "group": self.group,
             "material": self.material,
             "suffix": self.suffix,
+            "cast_runtime_shadow": self.cast_runtime_shadow,
+            "cast_baked_shadow": self.cast_baked_shadow,
+            "receive_runtime_shadow": self.receive_runtime_shadow,
+            "receive_baked_shadow": self.receive_baked_shadow,
             "bone_palette": list(self.bone_palette),
             "translation": list(self.translation),
             "rotation": list(self.rotation),
@@ -162,6 +174,10 @@ class RenderSubmesh:
     material: str
     vertices: tuple[RenderVertex, ...]
     indices: tuple[int, ...]
+    cast_runtime_shadow: bool = False
+    cast_baked_shadow: bool = False
+    receive_runtime_shadow: bool = False
+    receive_baked_shadow: bool = False
 
     @property
     def vertex_count(self) -> int:
@@ -354,6 +370,16 @@ def _compute_hierarchy_digest(hierarchy: ModelHierarchy) -> int:
         digest = _fnv1a64_update(digest, struct.pack("<I", len(submesh.bone_palette)))
         for bone in submesh.bone_palette:
             digest = _fnv1a64_update(digest, struct.pack("<I", bone))
+        digest = _fnv1a64_update(
+            digest,
+            struct.pack(
+                "<I",
+                (1 if submesh.cast_runtime_shadow else 0)
+                | (2 if submesh.cast_baked_shadow else 0)
+                | (4 if submesh.receive_runtime_shadow else 0)
+                | (8 if submesh.receive_baked_shadow else 0),
+            ),
+        )
     return digest
 
 
@@ -419,6 +445,10 @@ def read_mmh_bytes(data: bytes, *, max_elements: int = 1_000_000) -> ModelHierar
                 bone_palette=palette,
                 translation=translation,
                 rotation=rotation,
+                cast_runtime_shadow=bool(_field(node, MSHH_CAST_RUNTIME_SHADOW) or 0),
+                cast_baked_shadow=bool(_field(node, MSHH_CAST_BAKED_SHADOW) or 0),
+                receive_runtime_shadow=bool(_field(node, MSHH_RECEIVE_RUNTIME_SHADOW) or 0),
+                receive_baked_shadow=bool(_field(node, MSHH_RECEIVE_BAKED_SHADOW) or 0),
             )
         )
 
@@ -542,6 +572,16 @@ def _compute_model_digest(model: RenderModel) -> int:
     for submesh in model.submeshes:
         digest = _digest_text(digest, submesh.name)
         digest = _digest_text(digest, submesh.material)
+        digest = _fnv1a64_update(
+            digest,
+            struct.pack(
+                "<I",
+                (1 if submesh.cast_runtime_shadow else 0)
+                | (2 if submesh.cast_baked_shadow else 0)
+                | (4 if submesh.receive_runtime_shadow else 0)
+                | (8 if submesh.receive_baked_shadow else 0),
+            ),
+        )
         digest = _fnv1a64_update(digest, struct.pack("<I", submesh.vertex_count))
         for vertex in submesh.vertices:
             digest = _fnv1a64_update(
@@ -564,8 +604,21 @@ def build_render_model(mesh: Mesh, hierarchy: ModelHierarchy) -> RenderModel:
     """Assemble a renderable model from a mesh and its model hierarchy."""
     submeshes: list[RenderSubmesh] = []
     for chunk in mesh.chunks:
+        source = hierarchy.submesh_for(chunk.name)
         material = hierarchy.material_for(chunk.name) or ""
-        submeshes.append(_assemble_chunk(chunk, material))
+        assembled = _assemble_chunk(chunk, material)
+        if source is not None:
+            assembled = RenderSubmesh(
+                name=assembled.name,
+                material=assembled.material,
+                vertices=assembled.vertices,
+                indices=assembled.indices,
+                cast_runtime_shadow=source.cast_runtime_shadow,
+                cast_baked_shadow=source.cast_baked_shadow,
+                receive_runtime_shadow=source.receive_runtime_shadow,
+                receive_baked_shadow=source.receive_baked_shadow,
+            )
+        submeshes.append(assembled)
 
     model = RenderModel(
         name=mesh.name,

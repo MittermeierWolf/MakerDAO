@@ -209,7 +209,10 @@ if(Vulkan_FOUND AND GLSLC_EXECUTABLE AND Python3_Interpreter_FOUND)
       post_mask:frag:post_mask.frag
       post_blur:frag:post_blur.frag
       post_composite:frag:post_composite.frag
-      display_multiply:frag:display_multiply.frag)
+      display_multiply:frag:display_multiply.frag
+      shadow_vert:vert:dao_shadow.vert
+      shadow_frag:frag:dao_shadow.frag
+      shadow_blur:frag:dao_shadow_blur.frag)
   set(DAO_SPIRV_OUTPUTS)
   set(DAO_SPIRV_ARGS)
   foreach(shader_entry IN LISTS DAO_SHADER_SOURCES)

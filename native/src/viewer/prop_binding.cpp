@@ -310,6 +310,8 @@ void bind_area_props(PropBindingState& state) {
             leaf.mesh.vertices.push_back(converted);
           }
           leaf.mesh.indices = submesh.indices;
+          leaf.cast_shadow = submesh.cast_runtime_shadow;
+          leaf.receive_shadow = submesh.receive_runtime_shadow;
           static_cast<void>(load_diffuse(manager, submesh.material, leaf.texture, leaf.alpha_test,
                                          leaf.tint_class, leaf.tint_mask));
           if (animated) {
@@ -376,7 +378,7 @@ void bind_area_props(PropBindingState& state) {
       }
       accumulator.begin_actor();
       accumulator.append(model, world, nullptr, nullptr, nullptr, nullptr, nullptr,
-                         object.room_id.value_or(-1));
+                         object.room_id.value_or(-1), true);
       if (std::getenv("DAO_AREA_DEBUG") != nullptr) {
         const auto& box = accumulator.actor_bounds.back();
         std::cerr << "  prop box " << mesh_name << " size " << (box[3] - box[0]) << ' '

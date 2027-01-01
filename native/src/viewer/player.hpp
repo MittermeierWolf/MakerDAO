@@ -493,6 +493,7 @@ struct PlayerBody {
       item.mesh = &live[index];
       item.transform = combined;
       item.normals = normal_matrix;
+      item.world = world;
       apply_character_lighting(item, character_lighting);
       if (item.world_lit) {
         apply_scene_fog(item);

@@ -57,6 +57,36 @@ struct CharacterLighting {
   dao::render::WorldLighting lighting{};
 };
 
+struct RoomShadowInfo {
+  bool enabled = true;
+  /// Area Z-up direction (xyz; w == 1 means xyz is a focus point and the
+  /// direction is from the player to that point).
+  std::array<float, 4> direction{0.0F, 0.0F, -1.0F, 0.0F};
+};
+
+/// Clear room runtime-shadow records and the area sun. Called when a new area
+/// is assembled.
+void reset_scene_shadow_state();
+
+/// Register one room's ``EnvRoomDynShadow*`` record (from its RML).
+void set_room_shadow_info(int room_id, const RoomShadowInfo& info);
+
+/// Set the ARL sunlight (exterior ``layoutType == 1``) in area Z-up space.
+void set_scene_sun(bool enabled, const std::array<float, 3>& direction_area,
+                   const std::array<float, 3>& level_colour,
+                   const std::array<float, 3>& figure_colour);
+
+/// True when the assembled area is an exterior layout with ARL sunlight.
+[[nodiscard]] bool scene_sun_enabled();
+
+/// Resolve the active runtime shadow direction (render space Y-up) for the
+/// current room: exterior sunlight when the ARL has chunks, otherwise the
+/// active room's ``dynShadow`` record (or the nearest anchor's). Returns false
+/// when runtime shadows are disabled for the active room.
+[[nodiscard]] bool active_shadow_direction(const std::array<float, 3>& focus_area,
+                                           const std::array<float, 3>& focus_render,
+                                           std::array<float, 3>& out_direction_render);
+
 /// Global atmosphere fog (ARL AtmoData: fog colour, intensity, cap) applied to
 /// world-lit draws. ``density`` is the raw AtmoFogIntensity; the shader uses
 /// exp2(-distance^2 * density^2) clamped to 1-fogCap, matching static1.psh.

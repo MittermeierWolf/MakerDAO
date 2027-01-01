@@ -1224,6 +1224,28 @@ viewer/runtime; renderer/shadowmap files are owned by another active agent.
 Details `docs/native/phase-177-mo2-mod-profile-and-overlay.md` and
 `docs/reverse-engineering/phase-177-content-aliases-and-override-folders.md`.
 
+## Phase 178 — Runtime two-partition shadow maps (Vulkan)
+
+Implemented the retail `Renderer::ShadowMaps` runtime shadow map system on the
+Vulkan path: near/far partitions fitted to camera frustum slices (default
+cameraNear/7 m and 7/20 m, detail levels 0-3), R16G16 depth+coverage targets
+with the `TwoPassBlurShadows` 7-tap coverage filter, `static1.psh` 5-tap near /
+4-tap far PCF, split blend, directional N.L floor, static+sun accumulation
+shadowing and lightmap `0.5+0.5*shadow` scaling with a small depth bias.
+Data: MMH `mshh` cast/receive shadow flags (`6176/6177/6301/6304`) in both
+readers and model digests; RML fields `3054/3055/3107` (`dynShadow*`) in both
+readers and the `rml_scan` digest; ARL `3122/3148/3149/3150/3152` chunk flag
+and sunlight (exterior lighting + angle clamp 0.6 rad). Interiors exclude
+static room/placeable/door geometry from casting (retail Umbra shell culling),
+exterior keeps static casters; movable actors/player/weapons cast. Verified:
+`parity.py --only model --only rml_scan` 200/200 and 9870/9870 matched;
+ctest 57/57 (new hermetic Vulkan shadow test), pytest 540 passed / 20 skipped;
+exterior `arl100ar_redcliffe_village` shadow-on vs off MAE 0.0102 with clean
+character/fence/building shadows in `DAO_SHADOW_VIEW`, interior
+`bhn100ar_castle_cousland` straight-down room direction leaves under-foot
+fragments. Details `docs/native/phase-178-runtime-shadow-maps.md` and
+`docs/reverse-engineering/phase-178-runtime-shadow-maps.md`.
+
 ## Next Move
 
 1. Real combat follow-up (phases 94/95 targeting, hover glow, 1-point contact,
@@ -1253,8 +1275,9 @@ Details `docs/native/phase-177-mo2-mod-profile-and-overlay.md` and
    for fresh creatures, and add room/stealth-based perception.
 4. Visual look parity against the original HUD and post-process: see
    `docs/native/look-parity-gaps.md` (post chain + bloom/exposure/gamma, AA,
-   shadow partitions/contact shadows, light-probe cubemaps, origin player
-   appearance/equipment, minimap POI/note icons and room-outline fidelity,
+   contact shadows/light-probe cubemaps — runtime shadow partitions landed in
+   phase 178, origin player appearance/equipment, minimap POI/note icons and
+   room-outline fidelity,
    quickbar/nameplate, camera framing).  The core HUD (portraits/menu
    bar/minimap) is in place since phase 109 and the Inventory book screen is
    in place since phase 135; remaining screens (Character Record, Spells &

@@ -1,3 +1,4 @@
+#include <cmath>
 #include <cstdint>
 #include <cstdlib>
 #include <iostream>
@@ -6,6 +7,7 @@
 #include <stdexcept>
 #include <string>
 #include <vector>
+#include <array>
 
 #include "dao/platform/platform.hpp"
 #include "dao/render/render.hpp"
@@ -56,6 +58,55 @@ namespace {
   matrix.m[13] = centre_y;
   matrix.m[15] = 1.0F;
   return matrix;
+}
+
+[[nodiscard]] Mat4 test_look_at(const std::array<double, 3>& eye,
+                                const std::array<double, 3>& target,
+                                const std::array<double, 3>& up) {
+  std::array<double, 3> forward{target[0] - eye[0], target[1] - eye[1], target[2] - eye[2]};
+  const double f_len = std::sqrt(forward[0] * forward[0] + forward[1] * forward[1] +
+                                 forward[2] * forward[2]);
+  forward = {forward[0] / f_len, forward[1] / f_len, forward[2] / f_len};
+  std::array<double, 3> right{forward[1] * up[2] - forward[2] * up[1],
+                              forward[2] * up[0] - forward[0] * up[2],
+                              forward[0] * up[1] - forward[1] * up[0]};
+  const double r_len = std::sqrt(right[0] * right[0] + right[1] * right[1] +
+                                 right[2] * right[2]);
+  right = {right[0] / r_len, right[1] / r_len, right[2] / r_len};
+  const std::array<double, 3> true_up{right[1] * forward[2] - right[2] * forward[1],
+                                      right[2] * forward[0] - right[0] * forward[2],
+                                      right[0] * forward[1] - right[1] * forward[0]};
+  Mat4 view{};
+  view.m[0] = static_cast<float>(right[0]);
+  view.m[4] = static_cast<float>(right[1]);
+  view.m[8] = static_cast<float>(right[2]);
+  view.m[1] = static_cast<float>(true_up[0]);
+  view.m[5] = static_cast<float>(true_up[1]);
+  view.m[9] = static_cast<float>(true_up[2]);
+  view.m[2] = static_cast<float>(-forward[0]);
+  view.m[6] = static_cast<float>(-forward[1]);
+  view.m[10] = static_cast<float>(-forward[2]);
+  view.m[12] = static_cast<float>(-(right[0] * eye[0] + right[1] * eye[1] +
+                                    right[2] * eye[2]));
+  view.m[13] = static_cast<float>(-(true_up[0] * eye[0] + true_up[1] * eye[1] +
+                                    true_up[2] * eye[2]));
+  view.m[14] = static_cast<float>(forward[0] * eye[0] + forward[1] * eye[1] +
+                                  forward[2] * eye[2]);
+  return view;
+}
+
+[[nodiscard]] Mat4 test_perspective(double fov, double aspect, double near_plane,
+                                    double far_plane) {
+  const double f = 1.0 / std::tan(0.5 * fov);
+  Mat4 projection{};
+  projection.m[0] = static_cast<float>(f / aspect);
+  projection.m[5] = static_cast<float>(f);
+  projection.m[10] = static_cast<float>((far_plane + near_plane) / (near_plane - far_plane));
+  projection.m[11] = -1.0F;
+  projection.m[14] = static_cast<float>((2.0 * far_plane * near_plane) /
+                                        (near_plane - far_plane));
+  projection.m[15] = 0.0F;
+  return projection;
 }
 
 }  // namespace
@@ -570,6 +621,87 @@ int main() {
       const auto* bloom_centre = bloom_frame.pixel(48, 48);
       CHECK(bloom_centre != nullptr && bloom_centre[0] > 60 && bloom_centre[1] > 40 &&
             bloom_centre[2] > 20);
+    }
+
+    // Runtime shadow map: a caster quad above the ground darkens the ground
+    // behind it (downward sun); with no caster the same frame stays lit.
+    {
+      auto make_ground = [](float half, float y) {
+        MeshData ground;
+        ground.vertices = {Vertex{-half, y, half, 0.0F, 1.0F, 0.0F, 0.0F, 0.0F},
+                           Vertex{half, y, half, 0.0F, 1.0F, 0.0F, 1.0F, 0.0F},
+                           Vertex{half, y, -half, 0.0F, 1.0F, 0.0F, 1.0F, 1.0F},
+                           Vertex{-half, y, -half, 0.0F, 1.0F, 0.0F, 0.0F, 1.0F}};
+        ground.indices = {0, 1, 2, 0, 2, 3};
+        return ground;
+      };
+      auto ground = make_ground(4.0F, 0.0F);
+      auto caster = make_ground(0.35F, 1.0F);
+      const auto view = test_look_at({0.0, 4.0, 4.0}, {0.0, 0.0, 0.0}, {0.0, 1.0, 0.0});
+      const auto projection = test_perspective(1.0, 1.0, 0.1, 100.0);
+      const auto view_projection = Mat4::multiply(projection, view);
+      dao::render::ShadowSettings shadow{};
+      shadow.enabled = true;
+      shadow.direction[0] = 0.0F;
+      shadow.direction[1] = -1.0F;
+      shadow.direction[2] = 0.0F;
+      shadow.view_projection = view_projection;
+      shadow.near_end = 7.0F;
+      shadow.far_end = 20.0F;
+      shadow.map_size = 256;
+      shadow.blur_width = 0.35F;
+      DrawItem ground_item;
+      ground_item.mesh = &ground;
+      ground_item.lit = true;
+      ground_item.world_lit = true;
+      ground_item.world = Mat4{};
+      ground_item.colour = Color{255, 255, 255, 255};
+      ground_item.lighting.count = 0;
+      ground_item.lighting.ambient[0] = ground_item.lighting.ambient[1] =
+          ground_item.lighting.ambient[2] = 0.25F;
+      ground_item.lighting.ambient[3] = 1.0F;
+      ground_item.lighting.sun_direction[0] = 0.0F;
+      ground_item.lighting.sun_direction[1] = -1.0F;
+      ground_item.lighting.sun_direction[2] = 0.0F;
+      ground_item.lighting.sun_colour[0] = ground_item.lighting.sun_colour[1] =
+          ground_item.lighting.sun_colour[2] = 1.0F;
+      ground_item.lighting.sun_colour[3] = 1.0F;
+      ground_item.receive_shadow = true;
+      ground_item.transform = view_projection;
+      DrawItem caster_item;
+      caster_item.mesh = &caster;
+      caster_item.lit = false;
+      caster_item.colour = Color{0, 0, 0, 255};
+      caster_item.cast_shadow = true;
+      caster_item.transform = view_projection;
+
+      vulkan->set_shadow_settings(shadow);
+      vulkan->begin_frame(96, 96, Color{0, 0, 0, 255});
+      vulkan->draw(ground_item);
+      const auto lit_frame = vulkan->resolve();
+      vulkan->begin_frame(96, 96, Color{0, 0, 0, 255});
+      vulkan->draw(caster_item);
+      vulkan->draw(ground_item);
+      const auto shadowed_frame = vulkan->resolve();
+      const auto* lit_center = lit_frame.pixel(48, 48);
+      const auto* shadowed_center = shadowed_frame.pixel(48, 48);
+      CHECK(lit_center != nullptr && shadowed_center != nullptr);
+      std::cout << "shadow lit centre " << static_cast<int>(lit_center[0]) << " shadowed "
+                << static_cast<int>(shadowed_center[0]) << '\n';
+      CHECK(lit_center[0] > 100);
+      CHECK(static_cast<int>(lit_center[0]) - static_cast<int>(shadowed_center[0]) > 30);
+
+      // Disabled shadows keep the unshadowed result even with a caster.
+      shadow.enabled = false;
+      vulkan->set_shadow_settings(shadow);
+      vulkan->begin_frame(96, 96, Color{0, 0, 0, 255});
+      vulkan->draw(caster_item);
+      vulkan->draw(ground_item);
+      const auto disabled_frame = vulkan->resolve();
+      const auto* disabled_center = disabled_frame.pixel(48, 48);
+      CHECK(disabled_center != nullptr);
+      CHECK(std::abs(static_cast<int>(disabled_center[0]) -
+                     static_cast<int>(lit_center[0])) <= 3);
     }
 
     // An empty frame must still match the clear colour on both backends.

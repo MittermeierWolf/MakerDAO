@@ -28,6 +28,13 @@ struct ModelSubmesh {
   /// node around its own origin.
   std::array<float, 3> translation{};
   std::array<float, 4> rotation{0.0F, 0.0F, 0.0F, 1.0F};
+  /// Runtime/baked shadow participation from the ``mshh`` mesh flags
+  /// (``6176`` cast runtime, ``6177`` cast baked, ``6301`` receive baked,
+  /// ``6304`` receive runtime).
+  bool cast_runtime_shadow = false;
+  bool cast_baked_shadow = false;
+  bool receive_runtime_shadow = false;
+  bool receive_baked_shadow = false;
 };
 
 /// A decoded ``.mmh`` model mesh hierarchy (``MMH V0.1``).
@@ -112,6 +119,10 @@ struct RenderVertex {
 struct RenderSubmesh {
   std::string name;
   std::string material;
+  bool cast_runtime_shadow = false;
+  bool cast_baked_shadow = false;
+  bool receive_runtime_shadow = false;
+  bool receive_baked_shadow = false;
   std::vector<RenderVertex> vertices;
   std::vector<std::uint32_t> indices;
 };

@@ -2,6 +2,8 @@
 #include "viewer/lighting.hpp"
 
 #include <algorithm>
+#include <cmath>
+#include <map>
 #include "viewer/common.hpp"
 
 namespace dao::viewer {
@@ -10,7 +12,133 @@ bool g_scene_fog_enabled = false;
 float g_scene_fog_colour[3] = {0.0F, 0.0F, 0.0F};
 float g_scene_fog_cap = 1.0F;
 float g_scene_fog_density = 0.0F;
+
+struct SceneSun {
+  bool enabled = false;
+  std::array<float, 3> direction_render{0.0F, -1.0F, 0.0F};
+  std::array<float, 3> level_colour{0.0F, 0.0F, 0.0F};
+  std::array<float, 3> figure_colour{0.0F, 0.0F, 0.0F};
+};
+SceneSun g_scene_sun;
+std::map<int, RoomShadowInfo> g_room_shadows;
+
+[[nodiscard]] std::array<float, 3> normalise(std::array<float, 3> v) {
+  const float length = std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
+  if (length < 1.0e-6F) {
+    return {0.0F, 0.0F, 0.0F};
+  }
+  return {v[0] / length, v[1] / length, v[2] / length};
+}
+
+/// Area Z-up direction -> render Y-up: (x, y, z) -> (x, z, -y).
+[[nodiscard]] std::array<float, 3> area_to_render_direction(const std::array<float, 3>& v) {
+  return {v[0], v[2], -v[1]};
+}
+
+/// LightManagerDefault / ShadowMaps light-angle clamp: normalise the area
+/// Z-up direction and, when its elevation from straight-down exceeds 0.6 rad,
+/// force ``z = -cos(0.6)`` before re-normalising.
+[[nodiscard]] std::array<float, 3> shadow_light_direction_area(std::array<float, 3> d) {
+  d = normalise(d);
+  if (d[0] == 0.0F && d[1] == 0.0F && d[2] == 0.0F) {
+    d = {0.0F, 0.0F, -1.0F};
+  }
+  constexpr float kAngleLimit = 0.6F;
+  const float clamped_z = std::clamp(d[2], -1.0F, 1.0F);
+  if (std::acos(clamped_z) > kAngleLimit) {
+    d[2] = -std::cos(kAngleLimit);
+    d = normalise(d);
+  }
+  return d;
+}
 }  // namespace
+
+void reset_scene_shadow_state() {
+  g_room_shadows.clear();
+  g_scene_sun = SceneSun{};
+}
+
+void set_room_shadow_info(int room_id, const RoomShadowInfo& info) {
+  if (room_id < 0) {
+    return;
+  }
+  g_room_shadows[room_id] = info;
+}
+
+void set_scene_sun(bool enabled, const std::array<float, 3>& direction_area,
+                   const std::array<float, 3>& level_colour,
+                   const std::array<float, 3>& figure_colour) {
+  g_scene_sun.enabled = enabled;
+  g_scene_sun.level_colour = level_colour;
+  g_scene_sun.figure_colour = figure_colour;
+  if (enabled) {
+    const auto area = shadow_light_direction_area(direction_area);
+    g_scene_sun.direction_render = normalise(area_to_render_direction(area));
+  }
+}
+
+bool scene_sun_enabled() {
+  return g_scene_sun.enabled;
+}
+
+bool active_shadow_direction(const std::array<float, 3>& focus_area,
+                             const std::array<float, 3>& focus_render,
+                             std::array<float, 3>& out_direction_render) {
+  if (g_scene_sun.enabled) {
+    out_direction_render = g_scene_sun.direction_render;
+    return true;
+  }
+  if (g_room_shadows.empty()) {
+    return false;
+  }
+  const RoomShadowInfo* info = nullptr;
+  const int room = collision_room_at(focus_area[0], focus_area[1], focus_area[2]);
+  if (room >= 0) {
+    const auto found = g_room_shadows.find(room);
+    if (found != g_room_shadows.end()) {
+      info = &found->second;
+    }
+  }
+  if (info == nullptr) {
+    // Fall back to the nearest room light-set anchor that has a shadow record.
+    float best_distance = 1.0e30F;
+    for (const auto& set : character_light_sets()) {
+      const auto found = g_room_shadows.find(set.room_id);
+      if (found == g_room_shadows.end()) {
+        continue;
+      }
+      if (!set.has_anchor) {
+        continue;
+      }
+      const float dx = set.anchor[0] - focus_render[0];
+      const float dy = set.anchor[1] - focus_render[1];
+      const float dz = set.anchor[2] - focus_render[2];
+      const float distance = dx * dx + dy * dy + dz * dz;
+      if (distance < best_distance) {
+        best_distance = distance;
+        info = &found->second;
+      }
+    }
+  }
+  if (info == nullptr) {
+    return false;
+  }
+  if (!info->enabled) {
+    return false;
+  }
+  std::array<float, 3> direction{};
+  if (std::fabs(info->direction[3] - 1.0F) < 1.0e-5F) {
+    // DynamicShadowVectorGame w == 1: xyz is a focus point; the light travels
+    // from the player towards it.
+    direction = {focus_area[0] - info->direction[0], focus_area[1] - info->direction[1],
+                 focus_area[2] - info->direction[2]};
+  } else {
+    direction = {info->direction[0], info->direction[1], info->direction[2]};
+  }
+  const auto area = shadow_light_direction_area(direction);
+  out_direction_render = normalise(area_to_render_direction(area));
+  return true;
+}
 
 void set_scene_fog(bool enabled, const std::array<float, 3>& colour, float cap, float density) {
   g_scene_fog_enabled = enabled && density > 0.0F;
@@ -188,6 +316,13 @@ dao::render::WorldLighting level_lighting_for_room(int room_id) {
                                              : fallback_ambient;
   }
   lighting.ambient[3] = 1.0F;
+  if (g_scene_sun.enabled) {
+    for (int channel = 0; channel < 3; ++channel) {
+      lighting.sun_direction[channel] = g_scene_sun.direction_render[static_cast<std::size_t>(channel)];
+      lighting.sun_colour[channel] = g_scene_sun.level_colour[static_cast<std::size_t>(channel)];
+    }
+    lighting.sun_colour[3] = 1.0F;
+  }
   if (best == nullptr) {
     return lighting;
   }
@@ -325,6 +460,15 @@ CharacterLighting sample_character_lighting(const Mat4& world,
     for (int channel = 0; channel < 3; ++channel) {
       result.lighting.ambient[channel] = best->ambient[static_cast<std::size_t>(channel)];
     }
+  }
+  if (g_scene_sun.enabled) {
+    for (int channel = 0; channel < 3; ++channel) {
+      result.lighting.sun_direction[channel] =
+          g_scene_sun.direction_render[static_cast<std::size_t>(channel)];
+      result.lighting.sun_colour[channel] =
+          g_scene_sun.figure_colour[static_cast<std::size_t>(channel)];
+    }
+    result.lighting.sun_colour[3] = 1.0F;
   }
   if (std::getenv("DAO_LIGHT_DEBUG") != nullptr) {
     std::fprintf(stderr, "char lights %s anchor %.2f %.2f %.2f count=%d ambient=%.3f\n",

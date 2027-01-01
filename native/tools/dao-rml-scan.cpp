@@ -77,6 +77,9 @@ void hash_optional_bool(dao::hash::Fnv1a64& hasher, const std::optional<bool>& v
   dao::hash::Fnv1a64 hasher;
   hash_optional_fixed(hasher, layout.position);
   hash_optional_fixed(hasher, layout.orientation);
+  hash_optional_bool(hasher, layout.dyn_shadow_enabled);
+  hash_optional_fixed(hasher, layout.dyn_shadow_direction);
+  hash_optional_fixed(hasher, layout.dyn_shadow_dynamic_vector);
   hash_optional_bool(hasher, layout.fog.enabled);
   hash_optional_fixed(hasher, layout.fog.color);
   hash_optional_number(hasher, layout.fog.min_distance);

@@ -571,6 +571,8 @@ void dialogue_cut_maybe_start(DialogueCutState& state) {
           leaf.mesh.vertices.push_back(converted);
         }
         leaf.mesh.indices = submesh.indices;
+        leaf.cast_shadow = submesh.cast_runtime_shadow;
+        leaf.receive_shadow = submesh.receive_runtime_shadow;
         static_cast<void>(load_diffuse(manager, submesh.material, leaf.texture, leaf.alpha_test,
                                        leaf.tint_class, leaf.tint_mask));
         const std::string lowered_name = lower_text(submesh.name);

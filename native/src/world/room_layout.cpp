@@ -20,6 +20,13 @@ namespace {
 
 constexpr std::uint32_t kRoomPosition = 4;
 constexpr std::uint32_t kRoomOrientation = 5;
+/// ``EnvRoomDynShadowDirection`` (xyz vector).
+constexpr std::uint32_t kRoomDynShadowDirection = 3054;
+/// ``EnvRoomDynShadowEnabled`` (byte).
+constexpr std::uint32_t kRoomDynShadowEnabled = 3055;
+/// ``DynamicShadowVectorGame`` (xyzw: xyz focus point, w == 1 selects
+/// "direction from the player towards the focus point").
+constexpr std::uint32_t kRoomDynamicShadowVector = 3107;
 constexpr std::uint32_t kRoomModelList = 3050;
 constexpr std::uint32_t kRoomFogColor = 3165;
 constexpr std::uint32_t kRoomFogMaxDistance = 3166;
@@ -49,7 +56,8 @@ constexpr std::uint32_t kModelBlendTree = 3505;
   return {kRoomPosition,       kRoomOrientation,      kRoomModelList,
           kRoomFogColor,       kRoomFogMaxDistance,   kRoomFogMaxIntensity,
           kRoomFogEnabled,     kRoomFogMinDistance,   kRoomScatterPrototype,
-          kRoomScatterMsiData};
+          kRoomScatterMsiData, kRoomDynShadowEnabled, kRoomDynShadowDirection,
+          kRoomDynamicShadowVector};
 }
 
 [[nodiscard]] bool has_extension(std::string_view name, std::string_view extension) {
@@ -207,6 +215,11 @@ RoomLayout parse_room_layout(std::span<const std::byte> data, std::string entry)
   layout.entry = std::move(entry);
   layout.position = fixed_of<3>(field_value(top, kRoomPosition));
   layout.orientation = fixed_of<4>(field_value(top, kRoomOrientation));
+  if (const auto enabled = integer_of(field_value(top, kRoomDynShadowEnabled))) {
+    layout.dyn_shadow_enabled = *enabled != 0;
+  }
+  layout.dyn_shadow_direction = fixed_of<3>(field_value(top, kRoomDynShadowDirection));
+  layout.dyn_shadow_dynamic_vector = fixed_of<4>(field_value(top, kRoomDynamicShadowVector));
   layout.fog = read_fog(top);
   layout.scatter_prototype = text_of(field_value(top, kRoomScatterPrototype));
   layout.scatter_msi_data = text_of(field_value(top, kRoomScatterMsiData));

@@ -526,6 +526,8 @@ bool build_player_body(PlayerBody& body, const ResourceManager& manager,
                          : nullptr;
     item.lit = std::getenv("DAO_UNLIT") == nullptr && !batch.unlit;
     item.alpha_test = batch.alpha_test;
+    item.cast_shadow = batch.cast_shadow;
+    item.receive_shadow = batch.receive_shadow;
     body.material_names.push_back(material_name);
     item.debug_name = body.material_names.back().c_str();
     std::copy(std::begin(batch.tint), std::end(batch.tint), item.tint);

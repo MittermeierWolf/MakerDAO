@@ -55,6 +55,12 @@ struct Batch {
   int lighting_room = -1;
   /// Baked lightmap atlas this batch samples (nullptr = vertex lightmap only).
   const dao::render::Texture* lightmap_texture = nullptr;
+  /// Runtime shadow participation inherited from the model hierarchy ``mshh``
+  /// flags (``6176`` castRuntimeShadow, ``6304`` receiveRuntimeShadow).
+  bool cast_shadow = false;
+  bool receive_shadow = false;
+  /// Batch came from an RML room model placement (static level architecture).
+  bool room_level = false;
   std::vector<dao::render::Vertex> vertices;
   std::vector<std::uint32_t> indices;
 };
@@ -126,6 +132,8 @@ struct Accumulator {
     batch.material = material;
     batch.colour = colour;
     batch.unlit = true;
+    batch.cast_shadow = false;
+    batch.receive_shadow = false;
     const auto base = static_cast<std::uint32_t>(batch.vertices.size());
     const float unit[6][3] = {{radius, 0.0F, 0.0F},  {-radius, 0.0F, 0.0F},
                               {0.0F, radius, 0.0F},  {0.0F, -radius, 0.0F},
@@ -161,7 +169,7 @@ struct Accumulator {
               const std::vector<dao::world::RoomLightmapAtlas>* lightmaps = nullptr,
               const std::map<std::string, dao::render::Texture>* lightmap_textures = nullptr,
               const std::map<std::string, std::string>* suffixes = nullptr,
-              int lighting_room = -1) {
+              int lighting_room = -1, bool room_level = false) {
     std::size_t appended = 0;
     const std::size_t call_begin = vertices.size();
     const auto lower = [](std::string text) {
@@ -202,9 +210,25 @@ struct Accumulator {
       batch_key += "#L";
       batch_key += (lightmap != nullptr && lightmap_texture != nullptr) ? lower(lightmap->atlas)
                                                                         : std::string("none");
+      const bool cast_shadow = submesh.cast_runtime_shadow;
+      const bool receive_shadow = submesh.receive_runtime_shadow;
+      if (const auto existing = batches.find(batch_key);
+          existing != batches.end() &&
+          (existing->second.cast_shadow != cast_shadow ||
+           existing->second.receive_shadow != receive_shadow ||
+           existing->second.room_level != room_level)) {
+        batch_key += cast_shadow ? "#Scr" : "#Snc";
+        batch_key += receive_shadow ? "r" : "n";
+        if (room_level) {
+          batch_key += "#RL";
+        }
+      }
       auto& batch = batches[batch_key];
       batch.material = submesh.material;
       batch.lighting_room = lighting_room;
+      batch.cast_shadow = cast_shadow;
+      batch.receive_shadow = receive_shadow;
+      batch.room_level = room_level;
       if (lightmap_texture != nullptr) {
         batch.lightmapped = true;
         batch.lightmap_texture = lightmap_texture;

@@ -136,6 +136,12 @@ struct SkySettings {
   std::string skydome_model;
   std::array<float, 3> sun_direction{0.0F, 0.0F, -1.0F};
   std::array<float, 3> sun_color{1.0F, 1.0F, 1.0F};
+  /// ``3149``: ``EnvAreaSunlightColorChar`` (fallback: ``sun_color``).
+  std::array<float, 3> sun_color_char{1.0F, 1.0F, 1.0F};
+  /// ``3122``: ``EnvAreaChunkIsChunk`` -> exterior layout (layoutType 1).
+  bool is_chunk = false;
+  /// ``3148``: ``EnvAreaSunlightCanBeOccludedChar``.
+  bool sun_can_be_occluded = false;
   // AtmoData fields used by mml_vFogParams (mm_GFF4ARL "ENV" atmosphere).
   std::array<float, 3> fog_color{0.0F, 0.0F, 0.0F};
   float fog_intensity = 0.0F;

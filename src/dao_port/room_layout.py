@@ -20,6 +20,12 @@ from .resource_container import ResourcePayloadError, list_entries, read_entry
 # ROOM template fields.
 ROOM_POSITION = 4
 ROOM_ORIENTATION = 5
+#: EnvRoomDynShadowDirection (xyz).
+ROOM_DYN_SHADOW_DIRECTION = 3054
+#: EnvRoomDynShadowEnabled (byte).
+ROOM_DYN_SHADOW_ENABLED = 3055
+#: DynamicShadowVectorGame (xyzw; w == 1 selects player->focus direction).
+ROOM_DYN_SHADOW_VECTOR = 3107
 ROOM_MODEL_LIST = 3050
 ROOM_FOG_COLOR = 3165
 ROOM_FOG_MAX_DISTANCE = 3166
@@ -50,6 +56,9 @@ LIGHTMAP_RECT = 3324
 ROOM_METADATA_LABELS = {
     ROOM_POSITION,
     ROOM_ORIENTATION,
+    ROOM_DYN_SHADOW_DIRECTION,
+    ROOM_DYN_SHADOW_ENABLED,
+    ROOM_DYN_SHADOW_VECTOR,
     ROOM_MODEL_LIST,
     ROOM_FOG_COLOR,
     ROOM_FOG_MAX_DISTANCE,
@@ -113,6 +122,9 @@ class RoomLayout:
     fog: FogInfo
     scatter_prototype: str
     scatter_msi_data: str
+    dyn_shadow_enabled: bool | None = None
+    dyn_shadow_direction: Vector | None = None
+    dyn_shadow_dynamic_vector: Quaternion | None = None
 
 
 def _text(value: object) -> str:
@@ -234,11 +246,15 @@ def read_room_layout(container: str | Path, entry: str) -> RoomLayout:
         if isinstance(models_value, list)
         else ()
     )
+    dyn_enabled_value = _integer(top, ROOM_DYN_SHADOW_ENABLED)
     return RoomLayout(
         container=container_path,
         entry=entry,
         position=_vector(top, ROOM_POSITION),
         orientation=_quaternion(top, ROOM_ORIENTATION),
+        dyn_shadow_enabled=None if dyn_enabled_value is None else bool(dyn_enabled_value),
+        dyn_shadow_direction=_vector(top, ROOM_DYN_SHADOW_DIRECTION),
+        dyn_shadow_dynamic_vector=_quaternion(top, ROOM_DYN_SHADOW_VECTOR),
         models=models,
         fog=_read_fog(top),
         scatter_prototype=_text(_value(top, ROOM_SCATTER_PROTOTYPE, "")),
@@ -266,6 +282,9 @@ def to_dict(layout: RoomLayout, include_models: bool = True) -> dict[str, object
         "entry": layout.entry,
         "position": vector(layout.position),
         "orientation": vector(layout.orientation),
+        "dyn_shadow_enabled": layout.dyn_shadow_enabled,
+        "dyn_shadow_direction": vector(layout.dyn_shadow_direction),
+        "dyn_shadow_dynamic_vector": vector(layout.dyn_shadow_dynamic_vector),
         "model_count": len(layout.models),
         "fog": {
             "enabled": layout.fog.enabled,

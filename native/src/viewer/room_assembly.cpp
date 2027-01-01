@@ -136,6 +136,7 @@ void assemble_area_rooms(RoomAssemblyState& state) {
     std::set<std::string> placed_once;
     std::map<std::string, int> room_id_by_file;
     PhySceneCache phy_scene_cache;
+    reset_scene_shadow_state();
     const auto room_load_started = std::chrono::steady_clock::now();
     double room_layout_ms = 0.0;
     double room_phy_ms = 0.0;
@@ -211,6 +212,22 @@ void assemble_area_rooms(RoomAssemblyState& state) {
                                 .count();
           const std::string source_name = container;
           const int layout_room_id = room_id_for_layout(entry, source_name);
+          {
+            // ``EnvRoomDynShadowEnabled`` / ``EnvRoomDynShadowDirection`` /
+            // ``DynamicShadowVectorGame``: the room's runtime shadow record.
+            RoomShadowInfo shadow;
+            shadow.enabled = layout.dyn_shadow_enabled.value_or(false);
+            if (layout.dyn_shadow_dynamic_vector.has_value()) {
+              const auto& v = *layout.dyn_shadow_dynamic_vector;
+              shadow.direction = {static_cast<float>(v[0]), static_cast<float>(v[1]),
+                                  static_cast<float>(v[2]), static_cast<float>(v[3])};
+            } else if (layout.dyn_shadow_direction.has_value()) {
+              const auto& v = *layout.dyn_shadow_direction;
+              shadow.direction = {static_cast<float>(v[0]), static_cast<float>(v[1]),
+                                  static_cast<float>(v[2]), 0.0F};
+            }
+            set_room_shadow_info(layout_room_id, shadow);
+          }
           ++rooms;
           for (const auto& model : layout.models) {
             {
@@ -500,7 +517,7 @@ void assemble_area_rooms(RoomAssemblyState& state) {
                   nullptr, nullptr, &model.lightmaps, &lightmap_textures,
                   room_suffixes.find(mesh_name) != room_suffixes.end() ? &room_suffixes[mesh_name]
                                                                        : nullptr,
-                  layout_room_id);
+                  layout_room_id, true);
               ++room_models;
               continue;
             }
@@ -634,7 +651,8 @@ void assemble_area_rooms(RoomAssemblyState& state) {
             room_suffixes.emplace(mesh_name, suffix_map);
             accumulator.begin_actor();
             accumulator.append(geometry, world, nullptr, nullptr, &model.lightmaps,
-                               &lightmap_textures, &room_suffixes[mesh_name], layout_room_id);
+                               &lightmap_textures, &room_suffixes[mesh_name], layout_room_id,
+                               true);
             room_geometry.emplace(mesh_name, std::move(geometry));
             ++room_models;
           }
@@ -661,6 +679,11 @@ void assemble_area_rooms(RoomAssemblyState& state) {
       // at full here), cap is AtmoFogCap (minimum scene factor = 1 - cap).
       set_scene_fog(sky.fog_intensity > 0.0F, sky.fog_color, sky.fog_cap,
                     sky.fog_intensity);
+      if (sky.is_chunk) {
+        set_scene_sun(true, sky.sun_direction, sky.sun_color, sky.sun_color_char);
+      } else {
+        set_scene_sun(false, sky.sun_direction, sky.sun_color, sky.sun_color_char);
+      }
       if (!sky.skydome_model.empty()) {
         try {
           const auto sky_model = sky.skydome_model + ".mmh";

@@ -97,15 +97,25 @@ implemented.
 
 ### 3. Shadows / occlusion
 
-- Known limit from phase 101: no baked static shadow partition
-  (`smpShadowPartition1/2`) maps, and lightmap RGB alone carries baked
-  occlusion. Real-time points add unshadowed. The zone samples fit that: the
-  actor is dimmer and cooler (L64 vs 84), the unshadowed pillar is brighter
-  and cooler (L72 vs 58), and the fire side floods (L96 vs 48).
-- Original shows clear contact/AO shadow beneath feet and props and dark
-  recesses under the hood/arches. Implement shadow-partition lookup in the
-  world-lit branch plus a ground/contact shadow (or shadow map) for moving
-  actors and props, then retune the room light list.
+**Status (phase 178, implemented on Vulkan):** two-partition near/far runtime
+shadow maps with the retail `static1.psh` sampling (5-tap near / 4-tap far,
+split blend, directional N.L floor), `TwoPassBlurShadows` coverage filter,
+room `dynShadow*` records, ARL exterior sunlight + angle clamp, per-mesh
+`mshh` cast/receive flags, and interior static-caster exclusion. Details and
+verification: `docs/native/phase-178-runtime-shadow-maps.md` and
+`docs/reverse-engineering/phase-178-runtime-shadow-maps.md`. Measured exterior
+(`arl100ar_redcliffe_village`) shadow-on vs shadow-off mean abs diff 0.0102
+normalized; debug shadow factor shows clean character/fence/building shadows
+with no acne. Interior `bhn100ar_castle_cousland` uses the room's straight-down
+shadow direction, leaving only under-foot fragments.
+
+Remaining:
+- The software backend keeps the legacy unshadowed path (Vulkan-only feature).
+- Baked static shadow-partition maps (`smpShadowPartition1/2`) remain folded
+  into the room lightmap; the runtime partition is sampled instead.
+- Character/feet contact AO, light-probe cubemaps and the retail dynamic light
+  slot distinction are still open (lightmap RGB alone carries baked occlusion;
+  the port's four uniform lights are the static group and are shadowed as one).
 
 ### 4. Light probes/cubemaps and character (`_lc`) lighting
 

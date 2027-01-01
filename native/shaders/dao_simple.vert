@@ -37,6 +37,12 @@ layout(set = 0, binding = 0) uniform Frame {
   vec4 material_flags;   // x: lightmap, y: normal map, z: spec mask, w: specular mult
   vec4 post_display;     // x: exposure, y: gamma exponent, z: contrast slope, w: pivot
   vec4 post_white;       // rgb: channel gains, w: saturation
+  mat4 shadow_near;      // world -> near partition (u, v, depth, 1)
+  mat4 shadow_far;       // world -> far partition (u, v, depth, 1)
+  vec4 shadow_plane;     // xyz near-end plane normal (camera forward), w distance
+  vec4 shadow_dir;       // xyz light travel direction (render), w: shadows active
+  vec4 shadow_params;    // x: nearEnd - farEnd (c19.w)
+  vec4 shadow_draw;      // x: receive runtime shadow
 } frame;
 
 layout(set = 2, binding = 0) readonly buffer Palette {

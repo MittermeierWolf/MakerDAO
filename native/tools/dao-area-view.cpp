@@ -1006,6 +1006,15 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
       const bool unlit_dispatch = std::getenv("DAO_UNLIT") != nullptr;
       item.lit = !unlit_dispatch && !batch.unlit && !debug_ids;
       item.alpha_test = batch.alpha_test;
+      // Interior retail shadow maps only contain movable casters: the light
+      // camera sits outside the room's ceiling/Umbra shell, so static room
+      // geometry does not occlude the room's whole floor. Exterior sunlight
+      // keeps static casters (buildings/trees shadow the ground).
+      const bool interior_static_casters = scene_sun_enabled() ||
+                                           std::getenv("DAO_SHADOW_STATIC_INTERIOR") != nullptr;
+      item.cast_shadow = batch.cast_shadow && !unlit_dispatch && !debug_ids &&
+                         (!batch.room_level || interior_static_casters);
+      item.receive_shadow = batch.receive_shadow && !unlit_dispatch && !debug_ids;
       item.debug_name = name.c_str();
       std::copy(std::begin(batch.tint), std::end(batch.tint), item.tint);
       item.tint_luminance = batch.tint_luminance;
