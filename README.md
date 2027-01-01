@@ -6,6 +6,9 @@ actors and UI, driving a software and Vulkan renderer with Jolt Physics. The
 Python package in `src/dao_port/` is the reverse-engineering oracle and
 validation suite — it never runs in the game runtime.
 
+It's a reimplementation, not a remake, so the first objective is to make the game look and feel 
+1:1  to the original, then add OPTIONAL modules, make Duncan ultra muscular and immortal, Battlefield FPS controls, cars, etc.
+
 The project ships **no game code or assets**. It reads your own installation of
 Dragon Age: Origins Ultimate Edition (read-only). See
 [`THIRD_PARTY.md`](THIRD_PARTY.md) and [`LICENSE`](LICENSE) (GPL-3.0-only).
