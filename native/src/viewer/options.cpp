@@ -335,7 +335,7 @@ OptionParseResult parse_viewer_options(int argc, char** argv) {
       }
       hero_morph.eyebrows = parse_int(parts[4], -2);
       hero_morph.stubble = parse_int(parts[5], -2);
-      if (hero_morph.eyebrows < -1 || hero_morph.eyebrows > 3 ||
+      if (hero_morph.eyebrows < -2 || hero_morph.eyebrows > 3 ||
           hero_morph.stubble < -2 || hero_morph.stubble > 15) {
         ok = false;
       }

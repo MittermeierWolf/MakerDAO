@@ -840,6 +840,18 @@ still uses only the preset `.mop`; cutscene role bodies not yet covered) in
 `docs/native/phase-150-hair-overrides-in-game.md` and
 `docs/reverse-engineering/phase-150-save-player-morph.md`.
 
+## Phase 151 — Fix chargen launch crash (--hero-morph -2 sentinel)
+
+Starting a game after character creation failed because the default
+`--hero-morph -|-|-|-|-2|-2` spec was rejected by the eyebrows validator (it
+allowed only -1..3 and not the untouched sentinel -2), so dao-area-view exited
+before loading the area. The validator now accepts -2..3; new
+`viewer-options` native test covers the default spec, explicit spec, `none` beard
+removal, and out-of-range rejections. Reproduced the user's
+`bhn100ar_castle_cousland` / `HM_CPS_P03.mop` launch headlessly and it now loads.
+ctest 56/56, pytest 528 passed/20 skipped. Details in
+`docs/native/phase-151-hero-morph-sentinel-fix.md`.
+
 ## Next Move
 
 1. Real combat follow-up (phases 94/95 targeting, hover glow, 1-point contact,

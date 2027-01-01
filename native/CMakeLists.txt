@@ -428,6 +428,7 @@ dao_add_tool(dao-title-shot)
   dao_add_test(session-state SOURCE tests/session_state_tests.cpp NO_CORE LIBS dao-area-view-lib)
   dao_add_test(journal-menu SOURCE tests/journal_menu_tests.cpp NO_CORE LIBS dao-area-view-lib)
   dao_add_test(inventory-menu SOURCE tests/inventory_menu_tests.cpp NO_CORE LIBS dao-area-view-lib)
+  dao_add_test(viewer-options SOURCE tests/viewer_options_tests.cpp NO_CORE LIBS dao-area-view-lib)
 endif()
 
 dao_add_tool(dao-room-view)
