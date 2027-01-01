@@ -777,6 +777,18 @@ values and loaded Aedan save loads traits as before. Details/facts/gaps in
 `docs/native/phase-146-chargen-portrait-save-persistence.md` and
 `docs/reverse-engineering/phase-146-portrait-save-persistence.md`.
 
+## Phase 147 — Retail-nested ability lists and stats/list patch updates
+
+Fresh port saves now place spell/talent/skill ability lists (16305/16306/16307)
+inside `SavegameCreatureStats` like the retail Aedan save (old port-root saves still
+parse through fallback). C++/Python `patch_save_bytes` now rewrite changed player
+stats and ability lists; C++ creature-list patch fills empty scalar-list pointers
+(0xFFFFFFFF). Goldens refreshed (fresh 2548 bytes; follower 2738->2750; hashes
+updated) and new native/Python patch-update tests added. Validation: clean build,
+ctest 55/55, pytest 527 passed/20 skipped, compare_savegame 1239/1239 + byte-identical,
+script_run 253/253; sampled Aedan save loads 25 properties / 9 abilities and default
+portrait. Details in `docs/native/phase-147-nested-ability-lists.md`.
+
 ## Next Move
 
 1. Real combat follow-up (phases 94/95 targeting, hover glow, 1-point contact,

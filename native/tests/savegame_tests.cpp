@@ -150,7 +150,7 @@ void test_fresh_save_writer_roundtrip_and_cross_language_digest() {
     return value;
   };
   CHECK(payload.size() == 2548);
-  CHECK(fnv64(payload) == 0x8700B50E5FF906F6ULL);
+  CHECK(fnv64(payload) == 0x2367F462425C821EULL);
   CHECK(meta_bytes.size() == 346);
   CHECK(fnv64(meta_bytes) == 0xC1EECDD1BACF2F5BULL);
   const auto parsed = dao::content::parse_save_bytes(payload, metadata);
@@ -325,7 +325,7 @@ void test_patch_resizes_journal_and_unread_codex_on_fresh_save() {
     return hash;
   };
   CHECK(patched.size() == 3570);
-  CHECK(fnv64(patched) == 0x63F9F2AB3D4B4047ULL);
+  CHECK(fnv64(patched) == 0x6E03185A5D21B2AFULL);
   const auto reparsed = dao::content::parse_save_bytes(patched);
   CHECK(reparsed.journal_active.size() == 2);
   CHECK(reparsed.journal_active[0] == first);
@@ -450,8 +450,8 @@ void test_party_followers_round_trip_and_patch() {
       hash ^= std::to_integer<std::uint8_t>(byte);
       hash *= 0x100000001B3ULL;
     }
-    CHECK(payload.size() == 2738);
-    CHECK(hash == 0xA5F79B5C52FA60F3ULL);
+    CHECK(payload.size() == 2750);
+  CHECK(hash == 0x0D7CC79CC764B717ULL);
   }
   const auto parsed = dao::content::parse_save_bytes(payload);
   CHECK(parsed.party_followers.size() == 1);
@@ -517,7 +517,7 @@ void test_group_hostility_round_trip_and_patch() {
     return hash;
   };
   CHECK(payload.size() == 2634);
-  CHECK(fnv64(payload) == 0x53B9C2794539CE9AULL);
+  CHECK(fnv64(payload) == 0xA6EECCD751F47202ULL);
   const auto parsed = dao::content::parse_save_bytes(payload);
   CHECK((parsed.group_hostilities ==
          std::vector<dao::content::SavedGroupHostility>{{1, {0}}, {2, {1}}}));
@@ -537,7 +537,7 @@ void test_group_hostility_round_trip_and_patch() {
   const auto base = dao::content::build_save_bytes(manual_save());
   const auto patched = dao::content::patch_save_bytes(base, save);
   CHECK(patched.size() == 2634);
-  CHECK(fnv64(patched) == 0x313F56EABF32B201ULL);
+  CHECK(fnv64(patched) == 0xE67E932D8D19D659ULL);
   CHECK(dao::content::parse_save_bytes(patched).group_hostilities == save.group_hostilities);
 }
 
@@ -575,6 +575,29 @@ void test_triggers_round_trip_and_patch() {
   const auto patched = dao::content::patch_save_bytes(active_payload, save);
   const auto reparsed = dao::content::parse_save_bytes(patched);
   CHECK(reparsed.areas.front().triggers == std::vector<dao::content::SavedTrigger>{trigger});
+}
+
+void test_player_stats_and_abilities_patch_update() {
+  auto save = manual_save();
+  save.player.stats = {{1, 20.0, 0.0, true, 25.0}, {7, 100.0, 0.0, true, 100.0}};
+  save.player.spells = {20};
+  save.player.talents = {4022};
+  save.player.skills = {4001, 4002};
+  const auto base = dao::content::build_save_bytes(save);
+  CHECK(dao::content::patch_save_bytes(base, save) == base);
+  auto changed = save;
+  changed.player.stats = {{1, 30.0, 5.0, true, 35.0}, {7, 100.0, 10.0, true, 110.0},
+                          {8, 100.0, 0.0, true, 100.0}};
+  changed.player.spells = {20, 21};
+  changed.player.talents = {4022, 14};
+  changed.player.skills = {4001, 4002, 100100};
+  const auto patched = dao::content::patch_save_bytes(base, changed);
+  const auto parsed = dao::content::parse_save_bytes(patched);
+  CHECK(parsed.player.stats == changed.player.stats);
+  CHECK(parsed.player.spells == changed.player.spells);
+  CHECK(parsed.player.talents == changed.player.talents);
+  CHECK(parsed.player.skills == changed.player.skills);
+  CHECK(dao::content::patch_save_bytes(patched, parsed) == patched);
 }
 
 void test_player_stats_and_abilities_round_trip() {
@@ -623,5 +646,6 @@ int main() {
     test_group_hostility_round_trip_and_patch();
     test_triggers_round_trip_and_patch();
     test_player_stats_and_abilities_round_trip();
+    test_player_stats_and_abilities_patch_update();
   });
 }

@@ -1394,6 +1394,9 @@ std::vector<GffTemplateDef> save_templates() {
   };
   templates[11].raw = {
       raw_child(kCreatureStatPropertyList, 12, gff4::kFlagList | gff4::kFlagStruct),
+      raw_scalar(kPlayerSpellList, 4, gff4::kFlagList),
+      raw_scalar(kPlayerTalentList, 4, gff4::kFlagList),
+      raw_scalar(kPlayerSkillList, 4, gff4::kFlagList),
   };
   templates[12].raw = {
       raw_scalar(kCreatureStatPropertyIndex, 2),    raw_scalar(kCreatureStatPropertyBase, 8),
@@ -1437,9 +1440,6 @@ std::vector<GffTemplateDef> save_templates() {
       raw_scalar(kPlayerSoundSet, 14),
       raw_scalar(kObjectPlot, 0),
       raw_child(kCreatureStats, 11, gff4::kFlagStruct),
-      raw_scalar(kPlayerSpellList, 4, gff4::kFlagList),
-      raw_scalar(kPlayerTalentList, 4, gff4::kFlagList),
-      raw_scalar(kPlayerSkillList, 4, gff4::kFlagList),
       raw_scalar(kPlayerPortraitPitch, 8),
       raw_scalar(kPlayerPortraitYaw, 8),
       raw_scalar(kPlayerPortraitBackground, 8),
@@ -1506,6 +1506,9 @@ GffValue build_save_root_values(const SaveGame& save) {
       properties.items.push_back(std::move(property));
     }
     gv_set(stats, kCreatureStatPropertyList, std::move(properties));
+    gv_set(stats, kPlayerSpellList, gv_list());
+    gv_set(stats, kPlayerTalentList, gv_list());
+    gv_set(stats, kPlayerSkillList, gv_list());
     gv_set(entry, kCreatureStats, std::move(stats));
     gv_set(entry, kObjectRank, gv_scalar(item.rank));
     gv_set(entry, kCreatureGroup, gv_scalar(item.group_id));
@@ -1701,9 +1704,6 @@ GffValue build_save_root_values(const SaveGame& save) {
         properties.items.push_back(std::move(property));
       }
       gv_set(stats, kCreatureStatPropertyList, std::move(properties));
-      gv_set(player, kCreatureStats, std::move(stats));
-    }
-    {
       auto int_items = [](const std::vector<std::int32_t>& values) {
         GffValue list = gv_list();
         for (const std::int32_t value : values) {
@@ -1711,9 +1711,12 @@ GffValue build_save_root_values(const SaveGame& save) {
         }
         return list;
       };
-      gv_set(player, kPlayerSpellList, int_items(save.player.spells));
-      gv_set(player, kPlayerTalentList, int_items(save.player.talents));
-      gv_set(player, kPlayerSkillList, int_items(save.player.skills));
+      gv_set(stats, kPlayerSpellList, int_items(save.player.spells));
+      gv_set(stats, kPlayerTalentList, int_items(save.player.talents));
+      gv_set(stats, kPlayerSkillList, int_items(save.player.skills));
+      gv_set(player, kCreatureStats, std::move(stats));
+    }
+    {
       gv_set(player, kPlayerPortraitPitch, gv_float(save.player.portrait.pitch));
       gv_set(player, kPlayerPortraitYaw, gv_float(save.player.portrait.yaw));
       gv_set(player, kPlayerPortraitBackground, gv_float(save.player.portrait.background));
@@ -1921,6 +1924,71 @@ struct PatchContext {
     for (std::size_t byte = 0; byte < 4; ++byte) {
       buffer[offset + byte] = static_cast<std::byte>((raw >> (8 * byte)) & 0xFFU);
     }
+  }
+
+  [[nodiscard]] bool has_field(const gff4::Struct4& target, std::uint32_t label) {
+    return declaration(target, label) != nullptr;
+  }
+
+  void write_int_list(const gff4::Struct4& target, std::uint32_t label,
+                      const std::vector<std::int32_t>& values) {
+    const auto* decl = declaration(target, label);
+    if (decl == nullptr || !decl->is_list()) {
+      return;
+    }
+    std::uint32_t pointer = 0xFFFFFFFFU;
+    if (!values.empty()) {
+      std::vector<std::byte> block(4 + values.size() * 4, std::byte{0});
+      put_u32_blob(block, 0, static_cast<std::uint32_t>(values.size()));
+      for (std::size_t index = 0; index < values.size(); ++index) {
+        put_u32_blob(block, 4 + index * 4, static_cast<std::uint32_t>(values[index]));
+      }
+      pointer = append_blob(block);
+    }
+    put_pointer_at(target, label, pointer);
+  }
+
+  static void put_float_at(std::vector<std::byte>& blob, std::size_t offset, double value) {
+    const float converted = static_cast<float>(value);
+    const std::uint32_t raw = std::bit_cast<std::uint32_t>(converted);
+    put_u32_blob(blob, offset, raw);
+  }
+
+  void write_stat_list(const gff4::Struct4& target, std::uint32_t label,
+                       const std::vector<SavedStatProperty>& entries) {
+    const auto* decl = declaration(target, label);
+    if (decl == nullptr) {
+      return;
+    }
+    std::uint32_t pointer = 0xFFFFFFFFU;
+    if (!entries.empty()) {
+      const auto& entry_template = document.template_by_index(decl->type);
+      std::vector<std::byte> block(4 + entries.size() * entry_template.size, std::byte{0});
+      put_u32_blob(block, 0, static_cast<std::uint32_t>(entries.size()));
+      for (std::size_t index = 0; index < entries.size(); ++index) {
+        const auto& property = entries[index];
+        const std::size_t base = 4 + index * entry_template.size;
+        for (const auto& field_decl : entry_template.fields) {
+          const std::size_t at = base + field_decl.offset;
+          if (field_decl.label == kCreatureStatPropertyIndex) {
+            put_scalar_blob(block, at, field_decl.type, property.index);
+          } else if (field_decl.label == kCreatureStatPropertyBase) {
+            put_float_at(block, at, property.base);
+          } else if (field_decl.label == kCreatureStatPropertyModifier) {
+            put_float_at(block, at, property.modifier);
+          } else if (field_decl.label == kCreatureStatPropertyCurrent) {
+            put_float_at(block, at,
+                         property.has_current ? property.current
+                                              : property.base + property.modifier);
+          } else if (field_decl.label == kCreatureStatPropertyRegen ||
+                     field_decl.label == kCreatureStatPropertyComregen) {
+            put_scalar_blob(block, at, field_decl.type, 0);
+          }
+        }
+      }
+      pointer = append_blob(block);
+    }
+    put_pointer_at(target, label, pointer);
   }
 
   void put_floats(const gff4::Struct4& target, std::uint32_t label,
@@ -2225,6 +2293,10 @@ struct PatchContext {
                 }
                 continue;
               }
+              if (field_decl.is_list()) {
+                put_u32_blob(block, at, 0xFFFFFFFFU);
+                continue;
+              }
               if (field_decl.type == 14) {
                 if (field_decl.is_list()) {
                   put_u32_blob(block, at, 0xFFFFFFFFU);
@@ -2368,6 +2440,7 @@ std::vector<std::byte> patch_save_bytes(std::span<const std::byte> base, const S
   }
   PatchContext context{document, buffer};
   const auto& root = *document.top_level;
+  const auto base_save = parse_save_bytes(base, save.metadata);
 
   const auto* player_section = field_struct(&root, kPlayerChar);
   const auto* player_struct = field_struct(player_section, kPlayerCharChar);
@@ -2379,6 +2452,24 @@ std::vector<std::byte> patch_save_bytes(std::span<const std::byte> base, const S
     context.put_float(*player_struct, kPlayerPortraitDistance, save.player.portrait.distance);
     context.put_float(*player_struct, kPlayerPortraitHorizontal, save.player.portrait.horizontal);
     context.put_float(*player_struct, kPlayerPortraitVertical, save.player.portrait.vertical);
+    const auto* stats = field_struct(player_struct, kCreatureStats);
+    if (stats != nullptr && save.player.stats != base_save.player.stats) {
+      context.write_stat_list(*stats, kCreatureStatPropertyList, save.player.stats);
+    }
+    auto patch_ability_list = [&](std::uint32_t label, const std::vector<std::int32_t>& values,
+                                  const std::vector<std::int32_t>& old_values) {
+      if (values == old_values) {
+        return;
+      }
+      const gff4::Struct4* target = player_struct;
+      if (stats != nullptr && context.has_field(*stats, label)) {
+        target = stats;
+      }
+      context.write_int_list(*target, label, values);
+    };
+    patch_ability_list(kPlayerSpellList, save.player.spells, base_save.player.spells);
+    patch_ability_list(kPlayerTalentList, save.player.talents, base_save.player.talents);
+    patch_ability_list(kPlayerSkillList, save.player.skills, base_save.player.skills);
     context.put_floats(*player_struct, kObjectPosition,
                        {save.player.position[0], save.player.position[1], save.player.position[2]},
                        3);
@@ -2394,7 +2485,6 @@ std::vector<std::byte> patch_save_bytes(std::span<const std::byte> base, const S
     }
   }
 
-  const auto base_save = parse_save_bytes(base, save.metadata);
   const bool followers_changed = save.party_followers != base_save.party_followers;
   const bool approvals_changed = save.party_approvals != base_save.party_approvals;
   const auto* party = field_struct(&root, kPartyList);

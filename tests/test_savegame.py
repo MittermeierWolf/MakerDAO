@@ -146,6 +146,37 @@ def test_player_portrait_round_trip():
     changed = replace(parsed.player, portrait=SavedPortrait(pitch=-5.0, background=9.0))
     patched = patch_save_bytes(payload, replace(parsed, player=changed))
     assert parse_save_bytes(patched).player.portrait == changed.portrait
+    # Patching changed stats/ability lists rewrites the nested list blocks.
+    rich = replace(
+        _manual_save(),
+        player=replace(
+            _manual_save().player,
+            stats=(SavedStatProperty(1, 20.0, 0.0, True, 20.0),),
+            spells=(20,),
+            talents=(4022,),
+            skills=(4001, 4002),
+        ),
+    )
+    rich_payload = build_save_bytes(rich)
+    rich_parsed = parse_save_bytes(rich_payload)
+    assert patch_save_bytes(rich_payload, rich_parsed) == rich_payload
+    changed_player = replace(
+        rich_parsed.player,
+        stats=(
+            SavedStatProperty(1, 30.0, 5.0, True, 35.0),
+            SavedStatProperty(7, 100.0, 10.0, True, 110.0),
+        ),
+        spells=(20, 21),
+        talents=(4022, 14),
+        skills=(4001, 4002, 100100),
+    )
+    patched_stats = patch_save_bytes(rich_payload, replace(rich_parsed, player=changed_player))
+    reparsed = parse_save_bytes(patched_stats)
+    assert reparsed.player.stats == changed_player.stats
+    assert reparsed.player.spells == (20, 21)
+    assert reparsed.player.talents == (4022, 14)
+    assert reparsed.player.skills == (4001, 4002, 100100)
+    assert patch_save_bytes(patched_stats, reparsed) == patched_stats
 
 
 def test_canonical_lines_define_settled_order_and_fields():
@@ -602,7 +633,7 @@ def test_fresh_save_writer_roundtrip_and_cross_language_digest():
     meta_bytes = build_metadata_bytes(metadata)
     assert len(payload) == 2548
     assert hashlib.sha256(payload).hexdigest() == (
-        "b0da99dc93a17e15eee89bc2fce21233a490c08629c03799a0a726e80c44aebd"
+        "ac0917c4ca18258016cf85503b28639e6fa70f9e60b54987e982ee40433db7ac"
     )
     assert len(meta_bytes) == 346
     assert hashlib.sha256(meta_bytes).hexdigest() == (
@@ -622,7 +653,7 @@ def test_fresh_save_writer_roundtrip_and_cross_language_digest():
             value = (value * 0x100000001B3) & 0xFFFFFFFFFFFFFFFF
         return value
 
-    assert fnv64(payload) == 0x8700B50E5FF906F6
+    assert fnv64(payload) == 0x2367F462425C821E
     assert fnv64(meta_bytes) == 0xC1EECDD1BACF2F5B
 
 
@@ -668,12 +699,12 @@ def test_party_followers_round_trip_and_patch():
     )
     save = replace(_manual_save(), party_followers=(follower,))
     payload = build_save_bytes(save)
-    assert len(payload) == 2738
+    assert len(payload) == 2750
     value = 0xCBF29CE484222325
     for byte in payload:
         value ^= byte
         value = (value * 0x100000001B3) & 0xFFFFFFFFFFFFFFFF
-    assert value == 0xA5F79B5C52FA60F3
+    assert value == 0xD7CC79CC764B717
     parsed = parse_save_bytes(payload)
     assert parsed.party_followers == (follower,)
     assert any(line.startswith("FOLLOWER\tbhn100cr_gilmore\t") for line in parsed.canonical_lines())

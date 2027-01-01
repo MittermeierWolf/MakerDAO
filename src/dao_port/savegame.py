@@ -1623,8 +1623,12 @@ def _save_schema() -> tuple[_GffTemplate, dict[str, _GffTemplate]]:
         .add(CREATURE_STAT_PROPERTY_REGEN, 5)
         .add(CREATURE_STAT_PROPERTY_COMREGEN, 5)
     )
-    creature_stats = _GffTemplate().add(
-        CREATURE_STAT_PROPERTY_LIST, creature_stat, gff4.FLAG_LIST | gff4.FLAG_STRUCT
+    creature_stats = (
+        _GffTemplate()
+        .add(CREATURE_STAT_PROPERTY_LIST, creature_stat, gff4.FLAG_LIST | gff4.FLAG_STRUCT)
+        .add(PLAYER_SPELL_LIST, 4, gff4.FLAG_LIST)
+        .add(PLAYER_TALENT_LIST, 4, gff4.FLAG_LIST)
+        .add(PLAYER_SKILL_LIST, 4, gff4.FLAG_LIST)
     )
     appearance = (
         _GffTemplate()
@@ -1644,9 +1648,6 @@ def _save_schema() -> tuple[_GffTemplate, dict[str, _GffTemplate]]:
         .add(PLAYER_SOUND_SET, 14)
         .add(OBJECT_PLOT, 0)
         .add(CREATURE_STATS, creature_stats, gff4.FLAG_STRUCT)
-        .add(PLAYER_SPELL_LIST, 4, gff4.FLAG_LIST)
-        .add(PLAYER_TALENT_LIST, 4, gff4.FLAG_LIST)
-        .add(PLAYER_SKILL_LIST, 4, gff4.FLAG_LIST)
         .add(PLAYER_PORTRAIT_PITCH, 8)
         .add(PLAYER_PORTRAIT_YAW, 8)
         .add(PLAYER_PORTRAIT_BACKGROUND, 8)
@@ -2034,10 +2035,10 @@ def build_save_bytes(save: SaveGame) -> bytes:
                         }
                         for item in player.stats
                     ],
+                    PLAYER_SPELL_LIST: list(player.spells),
+                    PLAYER_TALENT_LIST: list(player.talents),
+                    PLAYER_SKILL_LIST: list(player.skills),
                 },
-                PLAYER_SPELL_LIST: list(player.spells),
-                PLAYER_TALENT_LIST: list(player.talents),
-                PLAYER_SKILL_LIST: list(player.skills),
                 PLAYER_PORTRAIT_PITCH: player.portrait.pitch,
                 PLAYER_PORTRAIT_YAW: player.portrait.yaw,
                 PLAYER_PORTRAIT_BACKGROUND: player.portrait.background,
@@ -2405,6 +2406,21 @@ def patch_save_bytes(base: bytes, save: SaveGame) -> bytes:
             )
         struct.pack_into("<I", buffer, offset, append_blob(bytes(block)))
 
+    def write_int_list(target: gff4.Struct, label: int, values: list[int]) -> None:
+        located = field_offset(target, label)
+        if located is None:
+            return
+        offset, _ = located
+        if not values:
+            struct.pack_into("<I", buffer, offset, 0xFFFFFFFF)
+            return
+        block = bytearray(4 + len(values) * 4)
+        put_u32_block(block, 0, len(values))
+        for index, value in enumerate(values):
+            put_u32_block(block, 4 + index * 4, int(value))
+        struct.pack_into("<I", buffer, offset, append_blob(bytes(block)))
+
+
     def follower_values(item: SavedCreature) -> dict[int, object]:
         return {
             OBJECT_TEMPLATE_RESREF: item.template_resref,
@@ -2450,6 +2466,41 @@ def patch_save_bytes(base: bytes, save: SaveGame) -> bytes:
             (PLAYER_PORTRAIT_VERTICAL, save.player.portrait.vertical),
         ):
             put_float(player_struct, label, value)
+        # Player stats / ability lists may change after loading an existing save.
+        if player_struct is not None:
+            stats_struct = _as_struct(player_struct.get(CREATURE_STATS))
+            if stats_struct is not None:
+                if save.player.stats != base_save.player.stats:
+                    write_structured_list(
+                        stats_struct,
+                        CREATURE_STAT_PROPERTY_LIST,
+                        [
+                            {
+                                CREATURE_STAT_PROPERTY_INDEX: item.index,
+                                CREATURE_STAT_PROPERTY_BASE: item.base,
+                                CREATURE_STAT_PROPERTY_MODIFIER: item.modifier,
+                                CREATURE_STAT_PROPERTY_CURRENT: (
+                                    item.current if item.has_current else item.base + item.modifier
+                                ),
+                                CREATURE_STAT_PROPERTY_REGEN: 0,
+                                CREATURE_STAT_PROPERTY_COMREGEN: 0,
+                            }
+                            for item in save.player.stats
+                        ],
+                    )
+                for label, values, old_values in (
+                    (PLAYER_SPELL_LIST, save.player.spells, base_save.player.spells),
+                    (PLAYER_TALENT_LIST, save.player.talents, base_save.player.talents),
+                    (PLAYER_SKILL_LIST, save.player.skills, base_save.player.skills),
+                ):
+                    if values == old_values:
+                        continue
+                    target = (
+                        stats_struct
+                        if field_offset(stats_struct, label) is not None
+                        else player_struct
+                    )
+                    write_int_list(target, label, list(values))
         put_floats(player_struct, OBJECT_ORIENTATION, tuple(save.player.orientation))
         put_int(player_struct, OBJECT_ACTIVE, 1 if save.player.active else 0)
         appearance = _as_struct(player_struct.get(PLAYER_APPEARANCE))

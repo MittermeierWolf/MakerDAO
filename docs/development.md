@@ -336,8 +336,9 @@ provisional 20-entry palette. The Voice
 group has a Test Voice button that decodes/plays the selected `ss_pc_*` FSB bank
 sample via `decode_soundset_preview`/`VoiceAudioOutput::play_ui_preview`. The selected attribute totals and abilities (`--hero-property`,
 `--hero-ability id:type`) are also written into the fresh save's
-`SavegameCreatureStats` property list and spell/talent/skill lists, and restored into
-the script runtime when a save is loaded. The Portrait-group settings travel as
+`SavegameCreatureStats` property list and nested spell/talent/skill lists, and
+restored into the script runtime when a save is loaded. Changed stats/lists are
+rewritten by both C++ and Python `patch_save_bytes`. The Portrait-group settings travel as
 `--hero-portrait pitch,yaw,distance,horizontal,vertical,background,expression`, are
 saved in player-character fields 16332..16338, and drive the in-game HUD head
 portrait on load (a `PLAYERPORTRAIT` canonical line appears only when non-default). Details and known gaps in
