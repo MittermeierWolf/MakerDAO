@@ -544,6 +544,17 @@ void parse_head_morph_document(const dao::gff4::GFF4File& document,
     return morph;
   }
   parse_head_morph_document(document, entry, morph);
+  if (std::getenv("DAO_MORPH_DEBUG") != nullptr) {
+    std::fprintf(stderr, "head morph %s meshes", entry.c_str());
+    for (const auto& mesh : morph.meshes) {
+      std::fprintf(stderr, " [%s]", mesh.c_str());
+    }
+    std::fprintf(stderr, " weights:");
+    for (const auto& weight : morph.morph_weights) {
+      std::fprintf(stderr, " %s=%.3f", weight.mesh.c_str(), static_cast<double>(weight.weight));
+    }
+    std::fprintf(stderr, "\n");
+  }
   return morph;
 }
 
@@ -593,6 +604,21 @@ std::vector<unsigned char> duplicate_flags(const std::vector<dao::world::RenderV
     }
   }
   return flags;
+}
+
+/// Lower-cased submesh role suffix (e.g. ``facem1`` / ``eyesm1`` / ``lashesm1``).
+/// Shared morph targets use the male material name (``uh_hed_masa``) while the
+/// female base head uses ``uh_hed_fema`` (lashes ``pm_ulm_bas`` vs
+/// ``pf_ulm_basa``), so matching target submeshes to the base by material
+/// rejected every face/lash target on females. Retail matches morph nodes by
+/// node name; the role suffix identifies the same node across race/gender
+/// prefixes.
+[[nodiscard]] std::string submesh_role(std::string name) {
+  for (char& character : name) {
+    character = static_cast<char>(std::tolower(static_cast<unsigned char>(character)));
+  }
+  const auto underscore = name.rfind('_');
+  return underscore == std::string::npos ? name : name.substr(underscore + 1);
 }
 
 [[nodiscard]] dao::world::RenderModel load_morph_target_model(const ResourceManager& manager,
@@ -694,6 +720,7 @@ void apply_head_morph_targets(const ResourceManager& manager, const HeadMorph& m
     if (base_material.empty()) {
       continue;
     }
+    const std::string base_role = submesh_role(submesh.name);
     std::size_t base_unique = 0;
     const auto base_flags = duplicate_flags(submesh.vertices, base_unique);
     std::vector<std::array<float, 3>> deltas(submesh.vertices.size(),
@@ -715,6 +742,14 @@ void apply_head_morph_targets(const ResourceManager& manager, const HeadMorph& m
         if (lowered_material(candidate.material) == base_material) {
           target_submesh = &candidate;
           break;
+        }
+      }
+      if (target_submesh == nullptr && !base_role.empty()) {
+        for (const auto& candidate : cached->second.submeshes) {
+          if (submesh_role(candidate.name) == base_role) {
+            target_submesh = &candidate;
+            break;
+          }
         }
       }
       if (target_submesh == nullptr || target_submesh->vertices.empty()) {

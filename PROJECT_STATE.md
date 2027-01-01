@@ -1165,6 +1165,20 @@ Verified live under Xvfb (rapid sliders -> race switch back to human coherent),
 ctest 56/56, pytest 529/20 skipped. Details in
 `docs/native/phase-172-chargen-slider-integrity.md`.
 
+## Phase 173 — Female and dwarf-male face morph targets
+
+`apply_head_morph_targets` selected shared shape-target submeshes by material;
+targets use `uh_hed_masa` while female base heads use `uh_hed_fema` and
+dwarf-male `UH_HED_DWFa` (female lashes `pf_ulm_basa` vs `pm_ulm_bas`), so
+female/dwarf-male face sliders and `.mop` preset face weights silently did
+nothing (human/elf males worked). Added a role-suffix fallback (`FaceM1`,
+`EyesM1`, `LashesM1`, matching retail's node-name morph lookup) after the exact
+material match; all bases/targets share 1872-unique face topology. Verified live
+Xvfb on human female with extreme mouth sliders and `HF_CPS_P01.mop` weights
+(applied targets + visible mouth changes); ctest 56/56, pytest 529/20 skipped.
+Facts in `docs/reverse-engineering/phase-173-female-morph-targets.md`, summary
+in `docs/native/phase-173-female-morph-targets.md`.
+
 ## Next Move
 
 1. Real combat follow-up (phases 94/95 targeting, hover glow, 1-point contact,
