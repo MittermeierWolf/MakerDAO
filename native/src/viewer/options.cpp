@@ -293,19 +293,18 @@ OptionParseResult parse_viewer_options(int argc, char** argv) {
       hero_sound_set = argv[++index];
     } else if (argument == "--hero-morph" && index + 1 < argc) {
       const std::string spec = argv[++index];
-      std::array<std::string, 6> parts{};
+      std::vector<std::string> parts;
       std::size_t start = 0;
-      int count = 0;
-      while (count < 6) {
+      for (;;) {
         const std::size_t bar = spec.find('|', start);
-        parts[static_cast<std::size_t>(count++)] =
-            spec.substr(start, bar == std::string::npos ? std::string::npos : bar - start);
+        parts.push_back(
+            spec.substr(start, bar == std::string::npos ? std::string::npos : bar - start));
         if (bar == std::string::npos) {
           break;
         }
         start = bar + 1;
       }
-      bool ok = count == 6;
+      bool ok = parts.size() == 6 || parts.size() == 18;
       auto parse_int = [&](const std::string& token, int fallback) -> int {
         if (token == "-" || token == "-2" || token.empty()) {
           return -2;
@@ -317,31 +316,89 @@ OptionParseResult parse_viewer_options(int argc, char** argv) {
           return fallback;
         }
       };
-      if (parts[0] != "-" && !parts[0].empty()) {
-        hero_morph.override_hair = true;
-        hero_morph.hair_mesh = parts[0];
-      }
-      if (parts[1] != "-" && !parts[1].empty()) {
-        hero_morph.override_beard = true;
-        hero_morph.beard_mesh = parts[1] == "none" ? std::string() : parts[1];
-      }
-      if (parts[2] != "-" && !parts[2].empty()) {
-        hero_morph.override_hair_colour = true;
-        hero_morph.hair_tint = parts[2];
-      }
-      if (parts[3] != "-" && !parts[3].empty()) {
-        hero_morph.override_brow_colour = true;
-        hero_morph.brow_tint = parts[3];
-      }
-      hero_morph.eyebrows = parse_int(parts[4], -2);
-      hero_morph.stubble = parse_int(parts[5], -2);
-      if (hero_morph.eyebrows < -2 || hero_morph.eyebrows > 3 ||
-          hero_morph.stubble < -2 || hero_morph.stubble > 15) {
-        ok = false;
+      auto parse_colour = [&](const std::string& token, bool& flag, std::string& dst) {
+        if (token == "-" || token.empty()) {
+          return;
+        }
+        flag = true;
+        dst = token == "none" ? std::string() : token;
+      };
+      auto parse_float = [&](const std::string& token, bool& flag, float& dst) {
+        if (token == "-" || token.empty()) {
+          return;
+        }
+        try {
+          const float value = std::stof(token);
+          if (!(value >= 0.0F && value <= 1.0F)) {
+            ok = false;
+            return;
+          }
+          flag = true;
+          dst = value;
+        } catch (const std::exception&) {
+          ok = false;
+        }
+      };
+      if (ok) {
+        if (parts[0] != "-" && !parts[0].empty()) {
+          hero_morph.override_hair = true;
+          hero_morph.hair_mesh = parts[0];
+        }
+        if (parts[1] != "-" && !parts[1].empty()) {
+          hero_morph.override_beard = true;
+          hero_morph.beard_mesh = parts[1] == "none" ? std::string() : parts[1];
+        }
+        if (parts[2] != "-" && !parts[2].empty()) {
+          hero_morph.override_hair_colour = true;
+          hero_morph.hair_tint = parts[2];
+        }
+        if (parts[3] != "-" && !parts[3].empty()) {
+          hero_morph.override_brow_colour = true;
+          hero_morph.brow_tint = parts[3];
+        }
+        hero_morph.eyebrows = parse_int(parts[4], -2);
+        hero_morph.stubble = parse_int(parts[5], -2);
+        if (hero_morph.eyebrows < -2 || hero_morph.eyebrows > 3 ||
+            hero_morph.stubble < -2 || hero_morph.stubble > 15) {
+          ok = false;
+        }
+        if (ok && parts.size() == 18) {
+          if (parts[6] != "-" && !parts[6].empty()) {
+            hero_morph.override_skin_complexion = true;
+            hero_morph.skin_diffuse = parts[6];
+          }
+          if (parts[7] != "-" && !parts[7].empty()) {
+            hero_morph.override_skin_tone = true;
+            hero_morph.skin_tone_tint = parts[7];
+          }
+          parse_colour(parts[8], hero_morph.override_blush_colour, hero_morph.blush_palette);
+          parse_float(parts[9], hero_morph.override_blush_intensity, hero_morph.blush_intensity);
+          parse_colour(parts[10], hero_morph.override_eye_shadow_colour,
+                       hero_morph.eye_shadow_palette);
+          parse_float(parts[11], hero_morph.override_eye_shadow_intensity,
+                      hero_morph.eye_shadow_intensity);
+          parse_colour(parts[12], hero_morph.override_lip_colour, hero_morph.lip_palette);
+          parse_float(parts[13], hero_morph.override_lip_intensity, hero_morph.lip_intensity);
+          parse_colour(parts[14], hero_morph.override_tattoo, hero_morph.tattoo_mask);
+          if (parts[15] != "-" && !parts[15].empty()) {
+            try {
+              const int channel = std::stoi(parts[15]);
+              if (channel < 0 || channel > 3) {
+                ok = false;
+              } else {
+                hero_morph.tattoo_channel = channel;
+              }
+            } catch (const std::exception&) {
+              ok = false;
+            }
+          }
+          parse_colour(parts[16], hero_morph.override_tattoo_colour, hero_morph.tattoo_palette);
+          parse_float(parts[17], hero_morph.override_tattoo_intensity, hero_morph.tattoo_intensity);
+        }
       }
       if (!ok) {
-        std::cerr << "dao-area-view: --hero-morph expects "
-                     "hair|beard|hairtint|browtint|eyebrows|stubble\n";
+        std::cerr << "dao-area-view: --hero-morph expects 6 or 18 pipe-separated fields "
+                     "(hair|beard|hairtint|browtint|eyebrows|stubble[|skin...])\n";
         result.ok = false;
         result.status = 2;
         return result;

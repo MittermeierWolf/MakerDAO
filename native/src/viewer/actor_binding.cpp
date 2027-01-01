@@ -317,6 +317,10 @@ void bind_placed_creatures(ActorBindingState& state) {
       live_body->face_tint_mask_colours = morph.tint_mask_colours;
       live_body->has_face_tint_mask_colours = morph.has_tint_mask_colours;
       live_body->face_brow_stubble_override = morph.face_brow_stubble;
+      live_body->face_tattoo_mask_override = morph.tattoo_mask;
+      live_body->face_tattoo_weights = morph.tattoo_weights;
+      live_body->face_tattoo_colour = morph.tattoo_colour;
+      live_body->has_face_tattoo = morph.has_tattoo;
       live_body->facial_hair_weights = morph.facial_hair_weights;
       live_body->facial_hair_colour = morph.facial_hair_colour;
       live_body->has_facial_hair = morph.has_facial_hair;

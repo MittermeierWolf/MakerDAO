@@ -865,6 +865,28 @@ PLAYER meshes use `hf_har_ha3a_0` without overrides vs `hf_har_hd2a_0` and logge
 black hair/brow tints with `--hero-morph`; ctest 56/56, pytest 528 passed/20
 skipped. Details in `docs/native/phase-152-cutscene-hair-overrides.md`.
 
+## Phase 153 — Skin group sliders (complexion, tone, makeup, tattoo)
+
+`ChargenData` now parses the skin-group XML catalogues (`skins`,
+`eyes/blush/lip_makeup_colors`, `tattoo_colors`, `tattoos`) and provides
+`tattoos_for(race, background)` per DAODecomp `BuildTattooList`. Appearance group
+1 ("Skin") has real sliders: Skin Complexion, Skin Tone; female-only Blush/Eye
+Shadow/Lip Color + Intensity; Tattoo, Tattoo Color, Tattoo Intensity (0.4..1.0).
+`ChargenSelection::skin` exports `ChargenSkinSettings`. `HeadMorph`/`FaceShadeInputs`
+carry tattoo mask/weights/colour; `HeadMorphOverrides` applies complexion face
+diffuse/normal, skin tint, makeup palette colours/opacity components in
+`tint_mask_colours`, and tattoo mask/channel/colour/intensity; face baking and
+cutscene actors composite the tattoo mask. New `native/tools/chargen_overrides.hpp`
+resolves Hair+Skin choices and emits `--hero-morph` (6 tokens, or 18 with skin);
+dao-game/dao-chargen-shot use it for preview keys and launch spec so in-game and
+cutscene bodies get the Skin overrides too. New `appearance-skin-sliders` test and
+extended `viewer-options` test; ctest 56/56, pytest 528 passed/20 skipped.
+`dao-chargen-shot` shots `08_appearance_skin_group.bmp` (5 clean male rows) and
+`09_appearance_skin_changed.bmp` (complexion 5, tone 6, tattoo 8, color 14,
+intensity 1.00; changed skin + pink tattoo visible in portrait and body). Details
+and RE facts in `docs/native/phase-153-chargen-skin-sliders.md` and
+`docs/reverse-engineering/phase-153-skin-sliders.md`.
+
 ## Next Move
 
 1. Real combat follow-up (phases 94/95 targeting, hover glow, 1-point contact,

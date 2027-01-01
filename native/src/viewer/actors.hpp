@@ -374,6 +374,10 @@ namespace dao::viewer {
     std::array<std::array<float, 4>, 10> face_tint_mask_colours{};
     bool has_face_tint_mask_colours = false;
     std::string face_brow_stubble_override;
+    std::string face_tattoo_mask_override;
+    std::array<float, 4> face_tattoo_weights{};
+    std::array<float, 4> face_tattoo_colour{0.0F, 0.0F, 0.0F, 1.0F};
+    bool has_face_tattoo = false;
     std::array<std::array<float, 4>, 2> facial_hair_weights{};
     std::array<float, 4> facial_hair_colour{};
     bool has_facial_hair = false;
@@ -767,6 +771,14 @@ namespace dao::viewer {
                 }
               }
             }
+          }
+          if (loaded && has_face_tattoo) {
+            FaceShadeInputs tattoo_shade;
+            tattoo_shade.has_tattoo = true;
+            tattoo_shade.tattoo_mask = face_tattoo_mask_override;
+            tattoo_shade.tattoo_weights = face_tattoo_weights;
+            tattoo_shade.tattoo_colour = face_tattoo_colour;
+            static_cast<void>(apply_tattoo_layer(manager, tattoo_shade, base_face));
           }
           if (loaded) {
             face_override = std::move(base_face);

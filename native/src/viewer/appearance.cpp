@@ -160,6 +160,9 @@ namespace dao::viewer {
           morph.tint_mask_colours[static_cast<std::size_t>(index / 4)]
                                  [static_cast<std::size_t>(index % 4)] = value;
           morph.has_tint_mask_colours = true;
+        } else if (param == "mml_vTattooParameters" && index >= 0 && index < 4) {
+          morph.tattoo_weights[static_cast<std::size_t>(index)] = value;
+          morph.has_tattoo = true;
         }
       }
     }
@@ -196,6 +199,9 @@ namespace dao::viewer {
             age_weights[static_cast<std::size_t>(index) * 4 + component] = vector[component];
           }
           saw_age_weights = true;
+        } else if (param == "mml_vTattooParameters" && index == 0) {
+          morph.tattoo_weights = vector;
+          morph.has_tattoo = true;
         }
       }
     }
@@ -221,6 +227,9 @@ namespace dao::viewer {
           morph.face_age_normal = value;
         } else if (param == "mml_tBrowStubble") {
           morph.face_brow_stubble = value;
+        } else if (param == "mml_tTattooMask") {
+          morph.tattoo_mask = value;
+          morph.has_tattoo = true;
         }
       }
     }
@@ -273,6 +282,9 @@ namespace dao::viewer {
             morph.face_age_normal = value;
           } else if (key == "mml_tBrowStubble") {
             morph.face_brow_stubble = value;
+          } else if (key == "mml_tTattooMask") {
+            morph.tattoo_mask = value;
+            morph.has_tattoo = true;
           }
         }
       }
@@ -323,6 +335,26 @@ namespace dao::viewer {
                 morph.facial_hair_weights[index] = vectors[index];
               }
               morph.has_facial_hair = true;
+            }
+            continue;
+          }
+          if (key == "mml_vTattooParameters") {
+            if (values == nullptr) {
+              continue;
+            }
+            if (values->value.kind == dao::gff4::ValueKind::list &&
+                !values->value.list.empty() && values->value.list[0].numbers.size() >= 4) {
+              for (std::size_t component = 0; component < 4; ++component) {
+                morph.tattoo_weights[component] = static_cast<float>(
+                    values->value.list[0].numbers[component]);
+              }
+              morph.has_tattoo = true;
+            } else if (values->value.numbers.size() >= 4) {
+              for (std::size_t component = 0; component < 4; ++component) {
+                morph.tattoo_weights[component] =
+                    static_cast<float>(values->value.numbers[component]);
+              }
+              morph.has_tattoo = true;
             }
             continue;
           }
@@ -552,6 +584,74 @@ void apply_head_morph_overrides(const ResourceManager& manager,
     }
     morph.has_facial_hair = true;
   }
+  if (overrides.override_skin_complexion && !overrides.skin_diffuse.empty()) {
+    morph.face_diffuse = overrides.skin_diffuse;
+    std::string normal = overrides.skin_diffuse;
+    if (!normal.empty()) {
+      normal.back() = 'n';
+    }
+    morph.face_normal = std::move(normal);
+  }
+  if (overrides.override_skin_tone && !overrides.skin_tone_tint.empty()) {
+    morph.skin_tint = overrides.skin_tone_tint;
+  }
+  auto apply_makeup = [&](bool colour_set, const std::string& palette, bool intensity_set,
+                          float intensity, std::size_t opacity_component, std::size_t colour_slot,
+                          std::uint32_t palette_field) {
+    bool disabled = false;
+    if (colour_set) {
+      morph.has_tint_mask_colours = true;
+      if (palette.empty()) {
+        morph.tint_mask_colours[0][opacity_component] = 0.0F;
+        disabled = true;
+      } else {
+        float colour[4] = {1.0F, 1.0F, 1.0F, 1.0F};
+        if (read_tint(manager, palette, palette_field, colour)) {
+          for (std::size_t component = 0; component < 4; ++component) {
+            morph.tint_mask_colours[colour_slot][component] = colour[component];
+          }
+        }
+      }
+    }
+    if (intensity_set && !disabled) {
+      morph.has_tint_mask_colours = true;
+      morph.tint_mask_colours[0][opacity_component] =
+          std::clamp(intensity, 0.0F, 1.0F);
+    }
+  };
+  apply_makeup(overrides.override_lip_colour, overrides.lip_palette, overrides.override_lip_intensity,
+               overrides.lip_intensity, 0, 2, 14000);
+  apply_makeup(overrides.override_eye_shadow_colour, overrides.eye_shadow_palette,
+               overrides.override_eye_shadow_intensity, overrides.eye_shadow_intensity, 1, 4, 14001);
+  apply_makeup(overrides.override_blush_colour, overrides.blush_palette, overrides.override_blush_intensity,
+               overrides.blush_intensity, 2, 6, 14002);
+  if (overrides.override_tattoo) {
+    morph.has_tattoo = true;
+    morph.tattoo_mask = overrides.tattoo_mask;
+    morph.tattoo_weights.fill(0.0F);
+    if (!morph.tattoo_mask.empty()) {
+      const int channel = std::clamp(overrides.tattoo_channel, 0, 3);
+      morph.tattoo_weights[static_cast<std::size_t>(channel)] =
+          overrides.override_tattoo_intensity ? std::clamp(overrides.tattoo_intensity, 0.0F, 1.0F)
+                                              : 1.0F;
+    }
+  }
+  if (overrides.override_tattoo_intensity && !morph.tattoo_mask.empty()) {
+    morph.has_tattoo = true;
+    const int channel = std::clamp(overrides.tattoo_channel, 0, 3);
+    morph.tattoo_weights.fill(0.0F);
+    morph.tattoo_weights[static_cast<std::size_t>(channel)] =
+        std::clamp(overrides.tattoo_intensity, 0.0F, 1.0F);
+  }
+  if (overrides.override_tattoo_colour && !overrides.tattoo_palette.empty()) {
+    float colour[4] = {0.0F, 0.0F, 0.0F, 1.0F};
+    if (read_tint(manager, overrides.tattoo_palette, 14000, colour)) {
+      for (std::size_t component = 0; component < 4; ++component) {
+        morph.tattoo_colour[component] = colour[component];
+      }
+      morph.has_tattoo = true;
+    }
+  }
 }
 
 [[nodiscard]] FaceShadeInputs face_shade_from_morph(const HeadMorph& morph) {
@@ -567,6 +667,10 @@ void apply_head_morph_overrides(const ResourceManager& manager,
   inputs.hair_weights = morph.facial_hair_weights;
   inputs.hair_colour = morph.facial_hair_colour;
   inputs.has_facial_hair = morph.has_facial_hair;
+  inputs.tattoo_mask = morph.tattoo_mask;
+  inputs.tattoo_weights = morph.tattoo_weights;
+  inputs.tattoo_colour = morph.tattoo_colour;
+  inputs.has_tattoo = morph.has_tattoo;
   return inputs;
 }
 
@@ -725,6 +829,60 @@ void apply_head_morph_overrides(const ResourceManager& manager,
                 std::clamp(blended + 0.5F, 0.0F, 255.0F));
           }
         }
+      }
+    }
+  }
+  static_cast<void>(apply_tattoo_layer(manager, shade, output));
+  return true;
+}
+
+[[nodiscard]] bool apply_tattoo_layer(const ResourceManager& manager,
+                                      const FaceShadeInputs& shade,
+                                      dao::render::Texture& face_texture) {
+  if (!shade.has_tattoo || shade.tattoo_mask.empty() || face_texture.width <= 0 ||
+      face_texture.height <= 0) {
+    return false;
+  }
+  float total_weight = 0.0F;
+  for (const float weight : shade.tattoo_weights) {
+    total_weight += std::clamp(weight, 0.0F, 1.0F);
+  }
+  if (total_weight <= 0.0001F) {
+    return false;
+  }
+  dao::render::Texture mask;
+  if (!load_dds_resource(manager, normalized_dds_name(shade.tattoo_mask), mask) ||
+      mask.width <= 0 || mask.height <= 0) {
+    return false;
+  }
+  const float colour[3] = {std::clamp(shade.tattoo_colour[0], 0.0F, 1.0F) * 255.0F,
+                           std::clamp(shade.tattoo_colour[1], 0.0F, 1.0F) * 255.0F,
+                           std::clamp(shade.tattoo_colour[2], 0.0F, 1.0F) * 255.0F};
+  for (std::int32_t y = 0; y < face_texture.height; ++y) {
+    const int my = std::clamp(static_cast<int>((y * mask.height) / face_texture.height), 0,
+                              mask.height - 1);
+    for (std::int32_t x = 0; x < face_texture.width; ++x) {
+      const int mx = std::clamp(static_cast<int>((x * mask.width) / face_texture.width), 0,
+                                mask.width - 1);
+      const auto* texel = mask.rgba.data() +
+                          (static_cast<std::size_t>(my) * mask.width + mx) * 4;
+      float weight = 0.0F;
+      for (std::size_t channel = 0; channel < 4; ++channel) {
+        weight += static_cast<float>(texel[channel]) / 255.0F *
+                  std::clamp(shade.tattoo_weights[channel], 0.0F, 1.0F);
+      }
+      weight = std::clamp(weight, 0.0F, 1.0F);
+      if (weight <= 0.0F) {
+        continue;
+      }
+      const std::size_t pixel =
+          (static_cast<std::size_t>(y) * face_texture.width + x) * 4;
+      const float inverse = 1.0F - weight;
+      for (int component = 0; component < 3; ++component) {
+        const float blended = static_cast<float>(face_texture.rgba[pixel + component]) * inverse +
+                              colour[component] * weight;
+        face_texture.rgba[pixel + component] =
+            static_cast<std::uint8_t>(std::clamp(blended + 0.5F, 0.0F, 255.0F));
       }
     }
   }

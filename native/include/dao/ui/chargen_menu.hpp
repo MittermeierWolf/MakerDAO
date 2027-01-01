@@ -34,6 +34,22 @@ struct ChargenPortraitSettings {
   float expression = 0.0F;    // Expression 0..0.133333
 };
 
+/// Skin-group slider choices; -2 (colors/complexion/tattoo) or -1.0f
+/// (intensities) mean "untouched, keep the preset's value".
+struct ChargenSkinSettings {
+  int complexion = -2;
+  int tone = -2;
+  int blush_color = -2;
+  float blush_intensity = -1.0F;
+  int eye_shadow_color = -2;
+  float eye_shadow_intensity = -1.0F;
+  int lip_color = -2;
+  float lip_intensity = -1.0F;
+  int tattoo = -2;
+  int tattoo_color = -2;
+  float tattoo_intensity = -1.0F;
+};
+
 struct ChargenSelection {
   int gender_id = 0;
   int race_id = 0;
@@ -64,6 +80,7 @@ struct ChargenSelection {
   /// Hair-group slider choices in order {hair, beard, hair color, eyebrows,
   /// stubble, eyebrow color}; -2 means "untouched, keep the preset's value".
   std::array<int, 6> hair_sliders{-2, -2, -2, -2, -2, -2};
+  ChargenSkinSettings skin;
 };
 
 /// A single visible ability icon in the Skills / Spells-Talents grid.
@@ -189,6 +206,8 @@ class ChargenMenu {
   [[nodiscard]] const ChargenPortraitSettings& portrait_settings() const;
   /// Current Hair-group slider choices (see ChargenSelection::hair_sliders).
   [[nodiscard]] std::array<int, 6> appearance_hair_sliders() const;
+  /// Current Skin-group slider choices (Appearance group 1).
+  [[nodiscard]] ChargenSkinSettings appearance_skin_settings() const;
   [[nodiscard]] int hovered_ability_id() const;
   [[nodiscard]] int selected_ability_id() const;
 

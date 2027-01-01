@@ -204,14 +204,33 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
     hero_portrait = loaded_save->player.portrait;
   }
   if (hero_morph.override_hair || hero_morph.override_beard || hero_morph.override_hair_colour ||
-      hero_morph.override_brow_colour || hero_morph.eyebrows != -2 || hero_morph.stubble != -2) {
+      hero_morph.override_brow_colour || hero_morph.eyebrows != -2 || hero_morph.stubble != -2 ||
+      hero_morph.override_skin_complexion || hero_morph.override_skin_tone ||
+      hero_morph.override_blush_colour || hero_morph.override_blush_intensity ||
+      hero_morph.override_eye_shadow_colour || hero_morph.override_eye_shadow_intensity ||
+      hero_morph.override_lip_colour || hero_morph.override_lip_intensity ||
+      hero_morph.override_tattoo || hero_morph.override_tattoo_colour ||
+      hero_morph.override_tattoo_intensity) {
     std::printf("player morph overrides: hair=%s beard=%s hair_tint=%s brow_tint=%s "
-                "eyebrows=%d stubble=%d\n",
+                "eyebrows=%d stubble=%d skin=%s tone=%s blush=%s/%.2f eyeshadow=%s/%.2f "
+                "lip=%s/%.2f tattoo=%s#%d:%s/%.2f\n",
                 hero_morph.override_hair ? hero_morph.hair_mesh.c_str() : "-",
                 hero_morph.override_beard ? hero_morph.beard_mesh.c_str() : "-",
                 hero_morph.override_hair_colour ? hero_morph.hair_tint.c_str() : "-",
                 hero_morph.override_brow_colour ? hero_morph.brow_tint.c_str() : "-",
-                hero_morph.eyebrows, hero_morph.stubble);
+                hero_morph.eyebrows, hero_morph.stubble,
+                hero_morph.override_skin_complexion ? hero_morph.skin_diffuse.c_str() : "-",
+                hero_morph.override_skin_tone ? hero_morph.skin_tone_tint.c_str() : "-",
+                hero_morph.override_blush_colour ? hero_morph.blush_palette.c_str() : "-",
+                hero_morph.blush_intensity,
+                hero_morph.override_eye_shadow_colour ? hero_morph.eye_shadow_palette.c_str() : "-",
+                hero_morph.eye_shadow_intensity,
+                hero_morph.override_lip_colour ? hero_morph.lip_palette.c_str() : "-",
+                hero_morph.lip_intensity,
+                hero_morph.override_tattoo ? hero_morph.tattoo_mask.c_str() : "-",
+                hero_morph.tattoo_channel,
+                hero_morph.override_tattoo_colour ? hero_morph.tattoo_palette.c_str() : "-",
+                hero_morph.tattoo_intensity);
   }
   if (!hero_portrait.is_default()) {
     std::printf("hud: hero portrait pitch=%.2f yaw=%.2f distance=%.3f h=%.3f v=%.3f "

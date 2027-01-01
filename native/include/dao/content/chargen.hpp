@@ -188,6 +188,11 @@ struct ChargenHeadPresetSet {
   std::vector<std::string> presets;
 };
 
+struct ChargenTattooEntry {
+  std::string mask;
+  int channel = 0;
+};
+
 struct ChargenData {
   std::vector<ChargenGender> genders;
   /// Races in UI display order (Human, Elf, Dwarf), matching the Scaleform
@@ -210,6 +215,12 @@ struct ChargenData {
   std::vector<std::string> brow_stubble_colors;
   std::vector<std::string> skin_colors;
   std::vector<std::string> eye_colors;
+  std::vector<std::string> skin_complexions;
+  std::vector<std::string> eye_makeup_colors;
+  std::vector<std::string> blush_makeup_colors;
+  std::vector<std::string> lip_makeup_colors;
+  std::vector<std::string> tattoo_colors;
+  std::vector<std::string> tattoos;
   ChargenStrings strings;
 
   [[nodiscard]] const ChargenDefaultNames* default_names_for(int race_id,
@@ -222,6 +233,11 @@ struct ChargenData {
                                                             int gender_id) const;
   [[nodiscard]] const ChargenHeadPresetSet* beard_presets_for(int race_id,
                                                              int gender_id) const;
+  /// Tattoo choices for the selected race (1 dwarf, 2 elf, 3 human) and
+  /// origin/background id, in DAODecomp BuildTattooList order (first entry is
+  /// the empty "no tattoo" choice).
+  [[nodiscard]] std::vector<ChargenTattooEntry> tattoos_for(int race_id,
+                                                           int background_id) const;
   /// Voice/sound-set rows for one race (1 dwarf, 2 elf, 3 human) and gender
   /// (1 male, 2 female), in playersoundsets.gda row order.
   [[nodiscard]] std::vector<const ChargenSoundSet*> sound_sets_for(int race_id,

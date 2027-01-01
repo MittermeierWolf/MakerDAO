@@ -336,7 +336,10 @@ provisional 20-entry palette. The Hair group now has working Hair/Beard/Hair Col
 Eyebrows/Stubble/Eyebrow Color sliders backed by `chargenmorphcfg.xml` catalogues,
 driving the head preview via `HeadMorphOverrides`; the selected overrides also
 travel on the viewer launch line as `--hero-morph` and apply to the in-game
-gameplay body/HUD portrait (save persistence still uses the preset `.mop`). The Voice
+gameplay body/HUD portrait. The Skin group now has working Skin Complexion, Skin
+Tone, female makeup (Blush/Eye Shadow/Lip Color + Intensity), and Tattoo/Tattoo
+Color/Tattoo Intensity sliders; `--hero-morph` accepts 6 hair tokens or 18 tokens
+with the 12 extra skin fields (save persistence still uses the preset `.mop`). The Voice
 group has a Test Voice button that decodes/plays the selected `ss_pc_*` FSB bank
 sample via `decode_soundset_preview`/`VoiceAudioOutput::play_ui_preview`. The selected attribute totals and abilities (`--hero-property`,
 `--hero-ability id:type`, plus `--hero-difficulty 0..3` for the

@@ -305,6 +305,49 @@ const ChargenHeadPresetSet* ChargenData::beard_presets_for(int race_id, int gend
   return named_resource_set_for(beard_presets, race_id, gender_id);
 }
 
+std::vector<ChargenTattooEntry> ChargenData::tattoos_for(int race_id, int background_id) const {
+  std::vector<ChargenTattooEntry> list;
+  list.push_back({"", 0});
+  auto add_mask = [&list](std::string mask, int channel) {
+    list.push_back({std::move(mask), channel});
+  };
+  if (race_id == 3 || (race_id == 2 && background_id != 1)) {
+    for (const char* mask : {"UH_PCT_H01_0T", "UH_PCT_H02_0T"}) {
+      for (int channel = 0; channel < 4; ++channel) {
+        add_mask(mask, channel);
+      }
+    }
+  }
+  if (race_id == 2 && (background_id == 1 || background_id == 6)) {
+    for (const char* mask : {"UH_TAT_ED1_0T", "UH_TAT_ED2_0T", "UH_TAT_ED3_0T", "UH_TAT_ED4_0T"}) {
+      for (int channel = 0; channel < 4; ++channel) {
+        add_mask(mask, channel);
+      }
+    }
+  }
+  if (race_id == 1) {
+    if (background_id == 5 || background_id == 6) {
+      for (int channel = 0; channel < 4; ++channel) {
+        add_mask("UH_PCT_DN1_0T", channel);
+      }
+    }
+    if (background_id == 2 || background_id == 6) {
+      add_mask("UH_PMT_001_0T", 3);
+      for (int channel = 0; channel < 4; ++channel) {
+        add_mask("UH_PCT_DC1_0T", channel);
+      }
+    }
+  }
+  if (list.size() == 1) {
+    for (const auto& mask : tattoos) {
+      for (int channel = 0; channel < 4; ++channel) {
+        add_mask(mask, channel);
+      }
+    }
+  }
+  return list;
+}
+
 std::vector<const ChargenSoundSet*> ChargenData::sound_sets_for(int race_id,
                                                                  int gender_id) const {
   std::vector<const ChargenSoundSet*> result;
@@ -775,6 +818,12 @@ ChargenData load_chargen_data(const ResourceManager& manager, const ChargenStrin
         parse_names("brow_stubble_colors", data.brow_stubble_colors);
         parse_names("skin_colors", data.skin_colors);
         parse_names("eyes_colors", data.eye_colors);
+        parse_names("skins", data.skin_complexions);
+        parse_names("eyes_makeup_colors", data.eye_makeup_colors);
+        parse_names("blush_makeup_colors", data.blush_makeup_colors);
+        parse_names("lip_makeup_colors", data.lip_makeup_colors);
+        parse_names("tattoo_colors", data.tattoo_colors);
+        parse_names("tattoos", data.tattoos);
       } catch (const std::exception&) {
         // Missing/unreadable morph config leaves the preset list empty; the
         // UI falls back to the origin seed's preset.

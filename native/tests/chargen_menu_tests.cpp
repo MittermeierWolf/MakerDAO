@@ -240,6 +240,13 @@ ChargenData make_data() {
   };
   data.hair_colors = {"t3_har_wht", "t3_har_bln", "t3_har_dbr"};
   data.brow_stubble_colors = {"t1_stb_wht", "t1_stb_bln", "t1_stb_dbl"};
+  data.skin_colors = {"t1_skn_001", "t1_skn_002"};
+  data.skin_complexions = {"uh_hed_fema_0d", "uh_hed_masa_0d"};
+  data.blush_makeup_colors = {"", "t1_mub_br1", "t1_mub_br2", "t1_mub_ro1"};
+  data.eye_makeup_colors = {"", "t1_mue_bl1", "t1_mue_bl2"};
+  data.lip_makeup_colors = {"", "t1_mul_pi1", "t1_mul_pi2"};
+  data.tattoo_colors = {"T1_TAT_BLK", "T1_TAT_GRY", "T1_TAT_GRN"};
+  data.tattoos = {"uh_tat_av1_0t"};
   data.strings.header_chargen = "Character Generation";
   data.strings.header_appearance = "Appearance and Voice";
   data.strings.header_attributes = "Attributes";
@@ -773,6 +780,73 @@ void test_appearance_hair_sliders() {
   CHECK(menu.appearance_hair_sliders()[4] == -2);
 }
 
+void test_appearance_skin_sliders() {
+  ChargenMenu menu;
+  menu.set_data(make_data());
+  menu.reset();
+  click_race_icon(menu, 2, 0);  // human male noble warrior
+  click_next(menu);
+  CHECK(menu.screen() == ChargenScreen::Appearance);
+  menu.click(471.0, 86.0 + 1.0 * 34.0 + 16.0);
+  CHECK(menu.selected_appearance_group() == 1);
+  const auto defaults = menu.appearance_skin_settings();
+  CHECK(defaults.complexion == -2 && defaults.tone == -2);
+  CHECK(defaults.tattoo == -2 && defaults.tattoo_color == -2);
+  CHECK(defaults.blush_intensity == -1.0F);
+  const double track_x = 730.0;
+  const double track_w = 150.0;
+  const auto row_y = [](int row) { return 86.0 + row * 34.0 + 15.0; };
+  // Male human rows: Skin Complexion, Skin Tone, Tattoo, Tattoo Color,
+  // Tattoo Intensity.
+  menu.click(track_x + track_w, row_y(0));
+  menu.click(track_x + track_w, row_y(1));
+  menu.click(track_x + track_w, row_y(2));  // last tattoo (8 -> first H02 channel)
+  menu.click(track_x + track_w, row_y(3));  // last tattoo color
+  menu.click(track_x + 0.5 * track_w, row_y(4));  // 0.4..1.0 midpoint = 0.70
+  auto male = menu.appearance_skin_settings();
+  CHECK(male.complexion == 1);
+  CHECK(male.tone == 1);
+  CHECK(male.tattoo == 8);
+  CHECK(male.tattoo_color == 2);
+  CHECK(male.tattoo_intensity > 0.69F && male.tattoo_intensity < 0.71F);
+  CHECK(male.blush_color == -2 && male.lip_color == -2);
+  // Preset cycling clears the Skin overrides.
+  menu.click(471.0, 86.0 + 0.0 * 34.0 + 16.0);
+  menu.key_right();
+  CHECK(menu.appearance_skin_settings().complexion == -2);
+  CHECK(menu.appearance_skin_settings().tattoo == -2);
+  // Female rows have the six makeup sliders between Skin Tone and Tattoo:
+  // Skin Complexion, Skin Tone, Blush Color, Blush Intensity, Eye Shadow
+  // Color, Eye Shadow Intensity, Lip Color, Lip Intensity, Tattoo,
+  // Tattoo Color, Tattoo Intensity.
+  menu.click(600.0, 735.0);  // Previous back to RaceGender
+  CHECK(menu.screen() == ChargenScreen::RaceGender);
+  click_race_icon(menu, 0, 1);  // human female
+  click_next(menu);
+  CHECK(menu.screen() == ChargenScreen::Appearance);
+  menu.click(471.0, 86.0 + 1.0 * 34.0 + 16.0);
+  CHECK(menu.selected_appearance_group() == 1);
+  menu.click(track_x + track_w, row_y(2));  // Blush Color -> 3
+  menu.click(track_x, row_y(3));            // Blush Intensity -> 0.00
+  menu.click(track_x + track_w, row_y(4));  // Eye Shadow Color -> 2
+  menu.click(track_x + track_w, row_y(5));  // Eye Shadow Intensity -> 1.00
+  menu.click(track_x, row_y(6));            // Lip Color -> 0 (none)
+  menu.click(track_x + 0.5 * track_w, row_y(7));  // Lip Intensity -> 0.50
+  menu.click(track_x + track_w, row_y(8));  // Tattoo -> 8
+  menu.click(track_x, row_y(9));            // Tattoo Color -> 0
+  menu.click(track_x + track_w, row_y(10)); // Tattoo Intensity -> 1.00
+  const auto female = menu.appearance_skin_settings();
+  CHECK(female.blush_color == 3);
+  CHECK(female.blush_intensity == 0.0F);
+  CHECK(female.eye_shadow_color == 2);
+  CHECK(female.eye_shadow_intensity == 1.0F);
+  CHECK(female.lip_color == 0);
+  CHECK(female.lip_intensity > 0.49F && female.lip_intensity < 0.51F);
+  CHECK(female.tattoo == 8);
+  CHECK(female.tattoo_color == 0);
+  CHECK(female.tattoo_intensity == 1.0F);
+}
+
 void test_mage_uses_spells() {
   ChargenMenu menu;
   menu.set_data(make_data());
@@ -816,5 +890,6 @@ int main() {
                          {"appearance-portrait", test_appearance_portrait},
                          {"appearance-portrait-sliders", test_appearance_portrait_sliders},
                          {"appearance-hair-sliders", test_appearance_hair_sliders},
+                         {"appearance-skin-sliders", test_appearance_skin_sliders},
                          {"mage-spells", test_mage_uses_spells}});
 }

@@ -31,6 +31,7 @@
 #include "viewer/audio.hpp"
 #include "viewer/player.hpp"
 #include "viewer/portraits.hpp"
+#include "chargen_overrides.hpp"
 
 #include <algorithm>
 #include <array>
@@ -2146,33 +2147,10 @@ int main(int argc, char** argv) {
     }
     launch_hero_difficulty = std::to_string(selection.difficulty_id);
     {
-      const auto hs = selection.hair_sliders;
-      const auto& cd = chargen_menu.data();
-      std::string hair = "-";
-      std::string beard = "-";
-      std::string hair_tint = "-";
-      std::string brow_tint = "-";
-      if (hs[0] >= 0) {
-        if (const auto* set = cd.hair_presets_for(selection.race_id, selection.gender_id);
-            set != nullptr && hs[0] < static_cast<int>(set->presets.size())) {
-          hair = set->presets[static_cast<std::size_t>(hs[0])];
-        }
-      }
-      if (hs[1] >= 0) {
-        if (const auto* set = cd.beard_presets_for(selection.race_id, selection.gender_id);
-            set != nullptr && hs[1] < static_cast<int>(set->presets.size())) {
-          const auto& name = set->presets[static_cast<std::size_t>(hs[1])];
-          beard = name.empty() ? "none" : name;
-        }
-      }
-      if (hs[2] >= 0 && hs[2] < static_cast<int>(cd.hair_colors.size())) {
-        hair_tint = cd.hair_colors[static_cast<std::size_t>(hs[2])];
-      }
-      if (hs[5] >= 0 && hs[5] < static_cast<int>(cd.brow_stubble_colors.size())) {
-        brow_tint = cd.brow_stubble_colors[static_cast<std::size_t>(hs[5])];
-      }
-      launch_hero_morph = hair + "|" + beard + "|" + hair_tint + "|" + brow_tint + "|" +
-                          std::to_string(hs[3]) + "|" + std::to_string(hs[4]);
+      const auto overrides = dao::tools::chargen_morph_overrides(
+          chargen_menu.data(), selection.race_id, selection.gender_id,
+          selection.background_id, selection.hair_sliders, selection.skin);
+      launch_hero_morph = dao::tools::head_morph_overrides_spec(overrides);
     }
     launch_character = allocate_character_folder();
     launch_save.clear();
@@ -2510,15 +2488,20 @@ int main(int argc, char** argv) {
     const std::string preset = chargen_menu.appearance_preset_name();
     const auto& portrait_settings = chargen_menu.portrait_settings();
     const auto hair_sliders = chargen_menu.appearance_hair_sliders();
+    const auto skin_settings = chargen_menu.appearance_skin_settings();
+    const auto& chargen_data = chargen_menu.data();
+    const auto morph_overrides = dao::tools::chargen_morph_overrides(
+        chargen_data, race, gender, chargen_menu.selected_background(), hair_sliders,
+        skin_settings);
     char portrait_key_buffer[256];
     std::snprintf(portrait_key_buffer, sizeof(portrait_key_buffer),
-                  "%d:%d:%s:%.4f:%.4f:%.4f:%.4f:%.4f:%d:%.4f:%d:%d:%d:%d:%d:%d", race,
-                  gender, preset.c_str(), portrait_settings.pitch, portrait_settings.yaw,
+                  "%d:%d:%s:%.4f:%.4f:%.4f:%.4f:%.4f:%d:%.4f", race, gender, preset.c_str(),
+                  portrait_settings.pitch, portrait_settings.yaw,
                   portrait_settings.distance, portrait_settings.horizontal,
                   portrait_settings.vertical, portrait_settings.background,
-                  portrait_settings.expression, hair_sliders[0], hair_sliders[1],
-                  hair_sliders[2], hair_sliders[3], hair_sliders[4], hair_sliders[5]);
-    const std::string key = portrait_key_buffer;
+                  portrait_settings.expression);
+    const std::string key = std::string(portrait_key_buffer) + "|" +
+                            dao::tools::head_morph_overrides_spec(morph_overrides);
     if (key == chargen_portrait_key) {
       return;
     }
@@ -2529,47 +2512,7 @@ int main(int argc, char** argv) {
         std::string("player_placeholder_") + race_token + "_" + gender_token;
     dao::viewer::PlayerBody body;
     std::string error;
-    dao::viewer::HeadMorphOverrides morph_overrides;
-    bool has_morph_overrides = false;
-    const auto& chargen_data = chargen_menu.data();
-    if (hair_sliders[0] >= 0) {
-      if (const auto* set = chargen_data.hair_presets_for(race, gender);
-          set != nullptr && hair_sliders[0] < static_cast<int>(set->presets.size())) {
-        morph_overrides.override_hair = true;
-        morph_overrides.hair_mesh = set->presets[static_cast<std::size_t>(hair_sliders[0])];
-        has_morph_overrides = true;
-      }
-    }
-    if (hair_sliders[1] >= 0) {
-      if (const auto* set = chargen_data.beard_presets_for(race, gender);
-          set != nullptr && hair_sliders[1] < static_cast<int>(set->presets.size())) {
-        morph_overrides.override_beard = true;
-        morph_overrides.beard_mesh = set->presets[static_cast<std::size_t>(hair_sliders[1])];
-        has_morph_overrides = true;
-      }
-    }
-    if (hair_sliders[2] >= 0 &&
-        hair_sliders[2] < static_cast<int>(chargen_data.hair_colors.size())) {
-      morph_overrides.override_hair_colour = true;
-      morph_overrides.hair_tint =
-          chargen_data.hair_colors[static_cast<std::size_t>(hair_sliders[2])];
-      has_morph_overrides = true;
-    }
-    if (hair_sliders[3] != -2) {
-      morph_overrides.eyebrows = hair_sliders[3];
-      has_morph_overrides = true;
-    }
-    if (hair_sliders[4] >= 0) {
-      morph_overrides.stubble = hair_sliders[4];
-      has_morph_overrides = true;
-    }
-    if (hair_sliders[5] >= 0 &&
-        hair_sliders[5] < static_cast<int>(chargen_data.brow_stubble_colors.size())) {
-      morph_overrides.override_brow_colour = true;
-      morph_overrides.brow_tint =
-          chargen_data.brow_stubble_colors[static_cast<std::size_t>(hair_sliders[5])];
-      has_morph_overrides = true;
-    }
+    const bool has_morph_overrides = dao::tools::has_any_overrides(morph_overrides);
     if (dao::viewer::build_player_body(body, *chargen_portrait_manager,
                                        *chargen_portrait_appearances, *chargen_portrait_tables,
                                        player_template, error, preset,

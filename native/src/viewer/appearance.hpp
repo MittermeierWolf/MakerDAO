@@ -38,6 +38,12 @@ struct HeadMorph {
   /// [6]/[7] blush, [8]/[9] skin.
   std::array<std::array<float, 4>, 10> tint_mask_colours{};
   bool has_tint_mask_colours = false;
+  /// ``mml_tTattooMask`` + ``mml_vTattooParameters``: per-channel mask weights
+  /// (0..3) and the tattoo tint from the ``T1_TAT_*`` palette.
+  std::string tattoo_mask;
+  std::array<float, 4> tattoo_weights{};
+  std::array<float, 4> tattoo_colour{0.0F, 0.0F, 0.0F, 1.0F};
+  bool has_tattoo = false;
 };
 
 
@@ -54,6 +60,31 @@ struct HeadMorphOverrides {
   std::string brow_tint;
   int eyebrows = -2;  // -2 keep preset, -1 disable, 0..3 brow shape channel
   int stubble = -2;   // -2 keep preset, 0..15 facial-hair weight bits
+
+  // Skin-group sliders (complexion, tone, makeup colors/intensities, tattoo).
+  bool override_skin_complexion = false;
+  std::string skin_diffuse;
+  bool override_skin_tone = false;
+  std::string skin_tone_tint;
+  bool override_blush_colour = false;
+  std::string blush_palette;
+  bool override_blush_intensity = false;
+  float blush_intensity = 1.0F;
+  bool override_eye_shadow_colour = false;
+  std::string eye_shadow_palette;
+  bool override_eye_shadow_intensity = false;
+  float eye_shadow_intensity = 1.0F;
+  bool override_lip_colour = false;
+  std::string lip_palette;
+  bool override_lip_intensity = false;
+  float lip_intensity = 1.0F;
+  bool override_tattoo = false;
+  std::string tattoo_mask;
+  int tattoo_channel = 0;
+  bool override_tattoo_colour = false;
+  std::string tattoo_palette;
+  bool override_tattoo_intensity = false;
+  float tattoo_intensity = 1.0F;
 };
 
 [[nodiscard]] std::string trim_nul(std::string text);
@@ -100,6 +131,10 @@ struct FaceShadeInputs {
   std::array<std::array<float, 4>, 2> hair_weights{};
   std::array<float, 4> hair_colour{};
   bool has_facial_hair = false;
+  std::string tattoo_mask;
+  std::array<float, 4> tattoo_weights{};
+  std::array<float, 4> tattoo_colour{0.0F, 0.0F, 0.0F, 1.0F};
+  bool has_tattoo = false;
 };
 
 
@@ -122,6 +157,12 @@ struct FaceShadeInputs {
                                            const FaceShadeInputs& shade,
                                            dao::render::Texture& output,
                                            bool& palette_baked);
+
+/// Composite the optional tattoo mask layer (``mml_tTattooMask``) into a baked
+/// face diffuse texture using the ``T1_TAT_*`` palette colour and channel weights.
+[[nodiscard]] bool apply_tattoo_layer(const ResourceManager& manager,
+                                      const FaceShadeInputs& shade,
+                                      dao::render::Texture& face_texture);
 
 /// Load and blend the face's base/age normal map and perturb `batch` vertex
 /// normals (walk-mode player and live actors both need the same shading).

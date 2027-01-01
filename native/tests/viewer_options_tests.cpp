@@ -47,6 +47,34 @@ void test_explicit_hero_morph_spec_parses() {
   CHECK(morph.stubble == 15);
 }
 
+void test_skin_hero_morph_spec_parses() {
+  const auto parsed = parse({"--area", "test", "--player", "p.utc",
+                             "--hero-morph",
+                             "-|none|-|-|-2|-2|uh_hed_fema_0d|t1_skn_001|t1_mub_ro2|0.8|"
+                             "t1_mue_bl1|0.9|t1_mul_pi2|1.0|UH_PCT_H01_0T|2|T1_TAT_RED|0.6"});
+  CHECK(parsed.ok);
+  const auto& morph = parsed.options.hero_morph;
+  CHECK(morph.override_skin_complexion && morph.skin_diffuse == "uh_hed_fema_0d");
+  CHECK(morph.override_skin_tone && morph.skin_tone_tint == "t1_skn_001");
+  CHECK(morph.override_blush_colour && morph.blush_palette == "t1_mub_ro2");
+  CHECK(morph.override_blush_intensity && morph.blush_intensity > 0.79F &&
+        morph.blush_intensity < 0.81F);
+  CHECK(morph.override_eye_shadow_colour && morph.eye_shadow_palette == "t1_mue_bl1");
+  CHECK(morph.override_eye_shadow_intensity && morph.eye_shadow_intensity > 0.89F &&
+        morph.eye_shadow_intensity < 0.91F);
+  CHECK(morph.override_lip_colour && morph.lip_palette == "t1_mul_pi2");
+  CHECK(morph.override_lip_intensity && morph.lip_intensity == 1.0F);
+  CHECK(morph.override_tattoo && morph.tattoo_mask == "UH_PCT_H01_0T");
+  CHECK(morph.tattoo_channel == 2);
+  CHECK(morph.override_tattoo_colour && morph.tattoo_palette == "T1_TAT_RED");
+  CHECK(morph.override_tattoo_intensity && morph.tattoo_intensity > 0.59F &&
+        morph.tattoo_intensity < 0.61F);
+  CHECK(!parse({"--area", "test", "--player", "p.utc",
+                "--hero-morph",
+                "-|-|-|-|-2|-2|-|-|-|1.5|-|-|-|-|-|-|-|-"})
+             .ok);
+}
+
 void test_hero_morph_spec_removes_beard_and_rejects_out_of_range() {
   const auto parsed = parse({"--area", "test", "--player", "p.utc",
                              "--hero-morph", "-|none|-|-|-1|0"});
@@ -68,6 +96,7 @@ int main() {
   return dao::test::run("viewer-options", [] {
     test_default_hero_morph_spec_is_accepted();
     test_explicit_hero_morph_spec_parses();
+    test_skin_hero_morph_spec_parses();
     test_hero_morph_spec_removes_beard_and_rejects_out_of_range();
   });
 }

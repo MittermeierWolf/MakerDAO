@@ -504,6 +504,17 @@ struct ChargenMenu::Impl {
   int eyebrows_index = -2;
   int stubble_index = -2;
   int eyebrow_color_index = -2;
+  int skin_complexion_index = -2;
+  int skin_tone_index = -2;
+  int blush_color_index = -2;
+  float blush_intensity_value = -1.0F;
+  int eye_shadow_color_index = -2;
+  float eye_shadow_intensity_value = -1.0F;
+  int lip_color_index = -2;
+  float lip_intensity_value = -1.0F;
+  int tattoo_index = -2;
+  int tattoo_color_index = -2;
+  float tattoo_intensity_value = -1.0F;
   bool voice_preview_pending = false;
   Image portrait;
   Image body_preview;
@@ -641,6 +652,150 @@ struct ChargenMenu::Impl {
     int kind = 0;
   };
 
+  struct SkinSliderSpec {
+    std::string label;
+    float minimum = 0;
+    float maximum = 0;
+    float step = 1;
+    bool integer = true;
+    int kind = 0;
+  };
+
+  [[nodiscard]] std::vector<SkinSliderSpec> skin_slider_specs() const {
+    std::vector<SkinSliderSpec> out;
+    if (!data.skin_complexions.empty()) {
+      out.push_back({"Skin Complexion", 0.0F,
+                     static_cast<float>(data.skin_complexions.size() - 1), 1.0F, true, 0});
+    }
+    if (!data.skin_colors.empty()) {
+      out.push_back({"Skin Tone", 0.0F, static_cast<float>(data.skin_colors.size() - 1),
+                     1.0F, true, 1});
+    }
+    if (gender_id() == 2) {
+      if (!data.blush_makeup_colors.empty()) {
+        out.push_back({"Blush Color", 0.0F,
+                       static_cast<float>(data.blush_makeup_colors.size() - 1), 1.0F, true, 2});
+        out.push_back({"Blush Intensity", 0.0F, 1.0F, 0.01F, false, 3});
+      }
+      if (!data.eye_makeup_colors.empty()) {
+        out.push_back({"Eye Shadow Color", 0.0F,
+                       static_cast<float>(data.eye_makeup_colors.size() - 1), 1.0F, true, 4});
+        out.push_back({"Eye Shadow Intensity", 0.0F, 1.0F, 0.01F, false, 5});
+      }
+      if (!data.lip_makeup_colors.empty()) {
+        out.push_back({"Lip Color", 0.0F,
+                       static_cast<float>(data.lip_makeup_colors.size() - 1), 1.0F, true, 6});
+        out.push_back({"Lip Intensity", 0.0F, 1.0F, 0.01F, false, 7});
+      }
+    }
+    const auto tattoo_list =
+        data.tattoos_for(race_id(), background_id);
+    if (!tattoo_list.empty()) {
+      out.push_back({"Tattoo", 0.0F, static_cast<float>(tattoo_list.size() - 1), 1.0F, true, 8});
+      if (!data.tattoo_colors.empty()) {
+        out.push_back({"Tattoo Color", 0.0F,
+                       static_cast<float>(data.tattoo_colors.size() - 1), 1.0F, true, 9});
+      }
+      out.push_back({"Tattoo Intensity", 0.4F, 1.0F, 0.01F, false, 10});
+    }
+    return out;
+  }
+
+  [[nodiscard]] float skin_slider_value(int kind) const {
+    switch (kind) {
+      case 0:
+        return static_cast<float>(skin_complexion_index);
+      case 1:
+        return static_cast<float>(skin_tone_index);
+      case 2:
+        return static_cast<float>(blush_color_index);
+      case 3:
+        return blush_intensity_value;
+      case 4:
+        return static_cast<float>(eye_shadow_color_index);
+      case 5:
+        return eye_shadow_intensity_value;
+      case 6:
+        return static_cast<float>(lip_color_index);
+      case 7:
+        return lip_intensity_value;
+      case 8:
+        return static_cast<float>(tattoo_index);
+      case 9:
+        return static_cast<float>(tattoo_color_index);
+      default:
+        return tattoo_intensity_value;
+    }
+  }
+
+  void set_skin_slider_value(int kind, float value) {
+    switch (kind) {
+      case 0:
+        skin_complexion_index = static_cast<int>(std::lround(value));
+        break;
+      case 1:
+        skin_tone_index = static_cast<int>(std::lround(value));
+        break;
+      case 2:
+        blush_color_index = static_cast<int>(std::lround(value));
+        break;
+      case 3:
+        blush_intensity_value = value;
+        break;
+      case 4:
+        eye_shadow_color_index = static_cast<int>(std::lround(value));
+        break;
+      case 5:
+        eye_shadow_intensity_value = value;
+        break;
+      case 6:
+        lip_color_index = static_cast<int>(std::lround(value));
+        break;
+      case 7:
+        lip_intensity_value = value;
+        break;
+      case 8:
+        tattoo_index = static_cast<int>(std::lround(value));
+        break;
+      case 9:
+        tattoo_color_index = static_cast<int>(std::lround(value));
+        break;
+      default:
+        tattoo_intensity_value = value;
+        break;
+    }
+  }
+
+  void reset_skin_overrides() {
+    skin_complexion_index = -2;
+    skin_tone_index = -2;
+    blush_color_index = -2;
+    blush_intensity_value = -1.0F;
+    eye_shadow_color_index = -2;
+    eye_shadow_intensity_value = -1.0F;
+    lip_color_index = -2;
+    lip_intensity_value = -1.0F;
+    tattoo_index = -2;
+    tattoo_color_index = -2;
+    tattoo_intensity_value = -1.0F;
+  }
+
+  [[nodiscard]] ChargenSkinSettings skin_settings_array() const {
+    ChargenSkinSettings settings;
+    settings.complexion = skin_complexion_index;
+    settings.tone = skin_tone_index;
+    settings.blush_color = blush_color_index;
+    settings.blush_intensity = blush_intensity_value;
+    settings.eye_shadow_color = eye_shadow_color_index;
+    settings.eye_shadow_intensity = eye_shadow_intensity_value;
+    settings.lip_color = lip_color_index;
+    settings.lip_intensity = lip_intensity_value;
+    settings.tattoo = tattoo_index;
+    settings.tattoo_color = tattoo_color_index;
+    settings.tattoo_intensity = tattoo_intensity_value;
+    return settings;
+  }
+
   [[nodiscard]] bool hair_group_has_beards() const {
     if (gender_id() != 1) {
       return false;
@@ -738,6 +893,7 @@ struct ChargenMenu::Impl {
     appearance_preset_index =
         ((appearance_preset_index + delta) % count + count) % count;
     reset_hair_overrides();
+    reset_skin_overrides();
     bump();
   }
 
@@ -1105,6 +1261,7 @@ struct ChargenMenu::Impl {
     appearance_preset_index = 0;
     appearance_voice_index = 0;
     reset_hair_overrides();
+    reset_skin_overrides();
     if (class_index < 0) {
       background_id = 0;
     } else if (!class_available_for_race(class_id(), race_id())) {
@@ -1150,6 +1307,7 @@ struct ChargenMenu::Impl {
     for (const auto& bg : data.backgrounds) {
       if (bg.id == id && bg.valid_for(race_id(), class_id())) {
         background_id = id;
+        reset_skin_overrides();
         if (!name_edited) {
           refresh_name_default();
         }
@@ -1168,6 +1326,7 @@ struct ChargenMenu::Impl {
     appearance_preset_index = 0;
     appearance_voice_index = 0;
     reset_hair_overrides();
+    reset_skin_overrides();
     if (!name_edited) {
       refresh_name_default();
     }
@@ -1594,6 +1753,16 @@ struct ChargenMenu::Impl {
             return hit;
           }
         }
+      } else if (appearance_group == 1) {
+        const auto specs = skin_slider_specs();
+        for (std::size_t i = 0; i < specs.size(); ++i) {
+          const Rect row{700.0, 86.0 + static_cast<double>(i) * 34.0, 260.0, 30.0};
+          if (row.contains(sx, sy)) {
+            hit.type = ChargenHitType::AppearanceSlider;
+            hit.index = static_cast<int>(i);
+            return hit;
+          }
+        }
       } else if (appearance_group == 2) {
         const auto specs = hair_slider_specs();
         for (std::size_t i = 0; i < specs.size(); ++i) {
@@ -1860,10 +2029,21 @@ struct ChargenMenu::Impl {
         }
         break;
       case ChargenHitType::AppearanceSlider: {
-        const double track_x = 710.0;
-        const double track_w = 170.0;
+        const double track_x = appearance_group == 1 ? 730.0 : 710.0;
+        const double track_w = appearance_group == 1 ? 150.0 : 170.0;
         const double t = std::clamp((sx - track_x) / track_w, 0.0, 1.0);
-        if (appearance_group == 2) {
+        if (appearance_group == 1) {
+          const auto specs = skin_slider_specs();
+          if (hit.index >= 0 && hit.index < static_cast<int>(specs.size())) {
+            const auto& spec = specs[static_cast<std::size_t>(hit.index)];
+            float value = spec.minimum + static_cast<float>(t) * (spec.maximum - spec.minimum);
+            value = spec.minimum +
+                    std::round((value - spec.minimum) / spec.step) * spec.step;
+            value = std::clamp(value, spec.minimum, spec.maximum);
+            set_skin_slider_value(spec.kind, value);
+            bump();
+          }
+        } else if (appearance_group == 2) {
           const auto specs = hair_slider_specs();
           if (hit.index >= 0 && hit.index < static_cast<int>(specs.size())) {
             const auto& spec = specs[static_cast<std::size_t>(hit.index)];
@@ -2313,6 +2493,48 @@ struct ChargenMenu::Impl {
         d.text(voice_face, "Test Voice", test.x + test.w * 0.5, test.y + 22.0,
                hovered ? kGoldBright : kGold, 1);
       }
+    } else if (appearance_group == 1) {
+      const FontFace& slider_face = body_face(12, last_scale);
+      const double track_x = 730.0;
+      const double track_w = 150.0;
+      const auto specs = skin_slider_specs();
+      for (std::size_t i = 0; i < specs.size(); ++i) {
+        const double row_y = 86.0 + static_cast<double>(i) * 34.0;
+        const bool active = hover.type == ChargenHitType::AppearanceSlider &&
+                            hover.index == static_cast<int>(i);
+        if (active) {
+          d.fill_rect(580.0, row_y, 390.0, 30.0,
+                      std::array<std::uint8_t, 4>{28, 24, 17, 190}.data());
+        }
+        const auto& spec = specs[i];
+        const float raw = skin_slider_value(spec.kind);
+        const bool preset_default = spec.integer ? static_cast<int>(std::lround(raw)) == -2
+                                                 : raw < -0.5F;
+        const float value = preset_default ? spec.minimum : raw;
+        const double t = spec.maximum > spec.minimum
+                             ? static_cast<double>(std::clamp(
+                                   (value - spec.minimum) / (spec.maximum - spec.minimum),
+                                   0.0F, 1.0F))
+                             : 0.0;
+        d.text(slider_face, spec.label, 580.0, row_y + 21.0,
+               active ? kGoldBright : kGold, 0);
+        d.fill_rect(track_x, row_y + 12.0, track_w, 7.0,
+                    std::array<std::uint8_t, 4>{52, 44, 32, 230}.data());
+        d.stroke_rect(track_x, row_y + 12.0, track_w, 7.0, kPanelLine, 1.0);
+        d.fill_rect(track_x + t * track_w - 4.0, row_y + 5.0, 8.0, 21.0,
+                    active ? kGoldBright : kGold);
+        std::string shown;
+        if (preset_default) {
+          shown = "Preset";
+        } else if (spec.integer) {
+          shown = std::to_string(static_cast<int>(std::lround(raw)));
+        } else {
+          char buffer[16];
+          std::snprintf(buffer, sizeof(buffer), "%.2f", static_cast<double>(raw));
+          shown = buffer;
+        }
+        d.text(slider_face, shown, 898.0, row_y + 21.0, active ? kGoldBright : kCream, 0);
+      }
     } else if (appearance_group == 2) {
       const FontFace& slider_face = body_face(12, last_scale);
       const double track_x = 710.0;
@@ -2761,6 +2983,7 @@ void ChargenMenu::reset() {
   s.eyebrows_index = -2;
   s.stubble_index = -2;
   s.eyebrow_color_index = -2;
+  s.reset_skin_overrides();
   s.voice_preview_pending = false;
   s.portrait = {};
   s.body_preview = {};
@@ -2845,6 +3068,10 @@ const ChargenPortraitSettings& ChargenMenu::portrait_settings() const {
 std::array<int, 6> ChargenMenu::appearance_hair_sliders() const {
   return impl_->hair_sliders_array();
 }
+
+ChargenSkinSettings ChargenMenu::appearance_skin_settings() const {
+  return impl_->skin_settings_array();
+}
 int ChargenMenu::hovered_ability_id() const {
   return impl_->hover.type == ChargenHitType::Ability ? impl_->hover.index : 0;
 }
@@ -2895,6 +3122,7 @@ bool ChargenMenu::take_selection(ChargenSelection& out) const {
   out.sound_set = impl_->current_sound_set();
   out.portrait = impl_->portrait_settings;
   out.hair_sliders = impl_->hair_sliders_array();
+  out.skin = impl_->skin_settings_array();
   return out.gender_id != 0 && out.race_id != 0 && out.class_id != 0 && out.background_id != 0;
 }
 void ChargenMenu::consume_start() { impl_->start_pending = false; }
