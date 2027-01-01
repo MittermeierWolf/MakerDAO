@@ -216,6 +216,9 @@ void bind_placed_creatures(ActorBindingState& state) {
     if (morph.meshes.empty() && appearance->model.empty()) {
       morph = default_head_morph(manager, *appearance, dao::world::gender_code(*document.root));
     }
+    if (is_player_actor && state.morph_overrides != nullptr) {
+      apply_head_morph_overrides(manager, *state.morph_overrides, morph);
+    }
     if (!morph.meshes.empty()) {
       ++morphs;
     }

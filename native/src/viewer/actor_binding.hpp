@@ -28,6 +28,9 @@ struct ActorBindingState {
   // synthetic/placed PLAYER creature body so cutscenes match the walking body
   // instead of falling back to the template default head morph.
   const std::string& player_morph;
+  /// Hair-group overrides (--hero-morph) for the PLAYER body, so origin
+  /// cutscenes use the same hair/beard/tints as the gameplay body.
+  const HeadMorphOverrides* morph_overrides = nullptr;
   bool& cut_requested;
   const std::set<const AreaObject*>& synthetic_cut_objects;
   const std::map<std::string, std::size_t>& cut_object_alias;

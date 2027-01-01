@@ -852,6 +852,19 @@ removal, and out-of-range rejections. Reproduced the user's
 ctest 56/56, pytest 528 passed/20 skipped. Details in
 `docs/native/phase-151-hero-morph-sentinel-fix.md`.
 
+## Phase 152 — Hair-group overrides on cutscene PLAYER body
+
+Cutscene roles build their PLAYER body through `bind_placed_creatures`
+(`actor_binding.cpp`), not `setup_player_body`; phase150 wired `--hero-morph` only
+into the walking body. `ActorBindingState` now carries `morph_overrides` (set from
+`&hero_morph` in dao-area-view) and applies `apply_head_morph_overrides` to the
+loaded `.mop` morph for the player-tagged object before live-body tints/facial-hair
+fields and geometry are built. Covers dialog player objects, cut-role synthetic
+PLAYER bodies and standalone `--cut` passes. Verified headlessly: cut 26080
+PLAYER meshes use `hf_har_ha3a_0` without overrides vs `hf_har_hd2a_0` and logged
+black hair/brow tints with `--hero-morph`; ctest 56/56, pytest 528 passed/20
+skipped. Details in `docs/native/phase-152-cutscene-hair-overrides.md`.
+
 ## Next Move
 
 1. Real combat follow-up (phases 94/95 targeting, hover glow, 1-point contact,
