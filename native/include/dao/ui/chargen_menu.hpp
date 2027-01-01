@@ -318,7 +318,11 @@ class ChargenMenu {
   /// Draw dynamic layer into a transparent RGBA buffer at `width`x`height`
   /// stage pixels (the buffer is cleared first). `scale` is the logical
   /// stage-to-window scale (1.0 at 1920x1080).
-  void render_overlay(std::vector<std::uint8_t>& rgba, int width, int height, double scale) const;
+  /// Render the chargen controls into a transparent RGBA layer. When
+  /// ``include_preview`` is false the live full-body preview is skipped and is
+  /// presented as a separate GPU texture quad by the Vulkan menu host.
+  void render_overlay(std::vector<std::uint8_t>& rgba, int width, int height, double scale,
+                      bool include_preview = true) const;
 
   /// Software composition of base + dynamic layer at window stage size
   /// (used by the SDL path and headless shots).

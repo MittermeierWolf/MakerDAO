@@ -999,6 +999,23 @@ ctest 56/56, pytest 529/20 skipped. Details in
 `docs/native/phase-161-chargen-neck-sliders.md` and
 `docs/reverse-engineering/phase-161-neck-sliders.md`.
 
+## Phase 162 — Chargen live animated, rotatable 3D preview
+
+The character creator's left full-body preview is now a live posed render:
+`dao-game` keeps a persistent chargen `PlayerBody`, loads `mh_m.p.ani` via
+`load_player_idle_clip`, advances `advance_animation(dt,false,false)` every
+Chargen frame and renders via `render_paperdoll(..., camera_yaw)`. Left-drag in
+the stage rect (x10..350, y40..740) orbits the preview (`yaw += dx*0.008`).
+Body rebuilds only on appearance-key changes (portrait-only slider changes keep
+the body/idle animation alive). GPU menu path uploads a dedicated 340x700
+preview texture quad between the base and cached overlay quads, so animation
+does not re-rasterise the UI overlay; CPU fallback recomposes per frame.
+`dao-chargen-shot` loads idle pose (0.35 s default, env yaw/time overrides).
+Verified: idle pose vs rotated yaw 0.6 frames via vision, 46,840 pixels changed
+between preview times 0.35 and 0.7, ~4.8 ms per 340x700 render, ctest 56/56,
+pytest 529/20 skipped. Details in
+`docs/native/phase-162-chargen-live-animated-preview.md`.
+
 ## Next Move
 
 1. Real combat follow-up (phases 94/95 targeting, hover glow, 1-point contact,

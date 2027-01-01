@@ -407,3 +407,12 @@ a directory of your choice outside the repository (for example `~/tools/opt`).
 Active work and the ordered next steps live in [`../PROJECT_STATE.md`](../PROJECT_STATE.md)
 and the phase documents under [`docs/native/`](native/) and
 [`docs/reverse-engineering/`](reverse-engineering/).
+
+## Chargen live preview controls
+
+The left-stage character in the character creator now idles in real time using
+`mh_m.p.ani`; left-drag anywhere on the character stage rotates the turntable
+around the vertical axis. Portrait settings still drive the circular 128px
+portrait separately. `dao-chargen-shot` supports `DAO_CHARGEN_PREVIEW_YAW` and
+`DAO_CHARGEN_PREVIEW_TIME` for deterministic rotated/posed captures, and
+`DAO_CHARGEN_TIMING=1` logs preview render milliseconds.

@@ -48,6 +48,7 @@ struct PaperdollPart {
 /// space is Z-up.  The camera frames the combined posed bounds so the sheathed
 /// weapon hilt stays in frame above the shoulder.
 [[nodiscard]] bool render_paperdoll(const std::vector<PaperdollPart>& parts, int width,
-                                    int height, std::vector<std::uint8_t>& out_rgba);
+                                    int height, std::vector<std::uint8_t>& out_rgba,
+                                    double camera_yaw = -0.6);
 
 }  // namespace dao::viewer

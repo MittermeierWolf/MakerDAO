@@ -255,7 +255,7 @@ bool render_head_portrait(const std::vector<dao::render::MeshData>& meshes,
 }
 
 bool render_paperdoll(const std::vector<PaperdollPart>& parts, int width, int height,
-                      std::vector<std::uint8_t>& out_rgba) {
+                      std::vector<std::uint8_t>& out_rgba, double camera_yaw) {
   if (width <= 0 || height <= 0 || parts.empty()) {
     return false;
   }
@@ -322,10 +322,11 @@ bool render_paperdoll(const std::vector<PaperdollPart>& parts, int width, int he
   const double body_width = std::max(static_cast<double>(maximum[0] - minimum[0]),
                                      static_cast<double>(maximum[1] - minimum[1]));
   // Front three-quarter view: same orbit convention as the HUD portraits
-  // (character faces +Y; camera moved toward the viewer's right).
-  constexpr double kCameraYaw = -0.6;
-  const double cosine = std::cos(kCameraYaw);
-  const double sine = std::sin(kCameraYaw);
+  // (character faces +Y; camera moved toward the viewer's right). The chargen
+  // preview passes a drag-controlled camera_yaw so the character turntable can
+  // be orbited freely around the vertical axis.
+  const double cosine = std::cos(camera_yaw);
+  const double sine = std::sin(camera_yaw);
   const double view_x = 0.0 * cosine - 1.0 * sine;
   const double view_y = 0.0 * sine + 1.0 * cosine;
   constexpr double kFov = 0.52;  // ~30 degrees vertical

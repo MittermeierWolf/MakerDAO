@@ -2494,6 +2494,50 @@ int main(int argc, char** argv) {
                                options_quads.end());
   };
   std::string chargen_portrait_key;
+  std::string chargen_body_key;
+  std::optional<dao::viewer::PlayerBody> chargen_body;
+  double chargen_preview_yaw = -0.6;
+  bool chargen_preview_dragging = false;
+  double chargen_drag_last_x = 0.0;
+  bool chargen_preview_preloaded = false;
+  dao::render::Texture chargen_preview_texture;
+  chargen_preview_texture.width = 340;
+  chargen_preview_texture.height = 700;
+  chargen_preview_texture.mipmaps = false;
+  const auto update_chargen_preview = [&](double dt) {
+    if (!chargen_body.has_value() || !chargen_body->active) {
+      return false;
+    }
+    if (chargen_body->idle_clip.has_value()) {
+      chargen_body->advance_animation(dt, false, false);
+    }
+    std::vector<dao::viewer::PaperdollPart> parts;
+    dao::viewer::PaperdollPart body_part;
+    body_part.meshes = &chargen_body->live;
+    body_part.items = &chargen_body->items;
+    if (!chargen_body->palette.empty()) {
+      body_part.palette = &chargen_body->palette;
+    }
+    parts.push_back(body_part);
+    std::vector<std::uint8_t> preview;
+    if (!dao::viewer::render_paperdoll(parts, 340, 700, preview, chargen_preview_yaw)) {
+      return false;
+    }
+    if (use_vulkan_menu && menu_overlay.ready()) {
+      chargen_preview_texture.width = 340;
+      chargen_preview_texture.height = 700;
+      chargen_preview_texture.mipmaps = false;
+      chargen_preview_texture.rgba = std::move(preview);
+      ++chargen_preview_texture.revision;
+      if (!chargen_preview_preloaded) {
+        menu_overlay.preload_textures({&chargen_preview_texture});
+        chargen_preview_preloaded = true;
+      }
+    } else {
+      chargen_menu.set_preview(std::move(preview), 340, 700);
+    }
+    return true;
+  };
   const auto update_chargen_portrait = [&]() {
     if (!chargen_ready || !chargen_portrait_appearances || !chargen_portrait_tables) {
       return;
@@ -2514,30 +2558,49 @@ int main(int argc, char** argv) {
         chargen_data, race, gender, chargen_menu.selected_background(), hair_sliders,
         skin_settings, eyes_settings, nose_settings, mouth_settings, jaw_settings,
         neck_settings);
+    char body_key_buffer[256];
+    std::snprintf(body_key_buffer, sizeof(body_key_buffer), "%d:%d:%s", race, gender,
+                  preset.c_str());
+    const std::string body_key = std::string(body_key_buffer) + "|" +
+                                 dao::tools::head_morph_overrides_spec(morph_overrides);
     char portrait_key_buffer[256];
     std::snprintf(portrait_key_buffer, sizeof(portrait_key_buffer),
-                  "%d:%d:%s:%.4f:%.4f:%.4f:%.4f:%.4f:%d:%.4f", race, gender, preset.c_str(),
-                  portrait_settings.pitch, portrait_settings.yaw,
-                  portrait_settings.distance, portrait_settings.horizontal,
-                  portrait_settings.vertical, portrait_settings.background,
-                  portrait_settings.expression);
-    const std::string key = std::string(portrait_key_buffer) + "|" +
-                            dao::tools::head_morph_overrides_spec(morph_overrides);
+                  "%.4f:%.4f:%.4f:%.4f:%.4f:%d:%.4f", portrait_settings.pitch,
+                  portrait_settings.yaw, portrait_settings.distance,
+                  portrait_settings.horizontal, portrait_settings.vertical,
+                  portrait_settings.background, portrait_settings.expression);
+    const std::string key = body_key + "|" + portrait_key_buffer;
     if (key == chargen_portrait_key) {
       return;
     }
     chargen_portrait_key = key;
+    const bool body_changed = body_key != chargen_body_key;
     const char* race_token = race == 1 ? "dwarf" : (race == 2 ? "elf" : "human");
     const char* gender_token = gender == 2 ? "f" : "m";
     const std::string player_template =
         std::string("player_placeholder_") + race_token + "_" + gender_token;
-    dao::viewer::PlayerBody body;
     std::string error;
     const bool has_morph_overrides = dao::tools::has_any_overrides(morph_overrides);
-    if (dao::viewer::build_player_body(body, *chargen_portrait_manager,
-                                       *chargen_portrait_appearances, *chargen_portrait_tables,
-                                       player_template, error, preset,
-                                       has_morph_overrides ? &morph_overrides : nullptr)) {
+    bool built = chargen_body.has_value();
+    if (body_changed) {
+      dao::viewer::PlayerBody body;
+      built = dao::viewer::build_player_body(
+          body, *chargen_portrait_manager, *chargen_portrait_appearances,
+          *chargen_portrait_tables, player_template, error, preset,
+          has_morph_overrides ? &morph_overrides : nullptr);
+      if (built) {
+        dao::viewer::load_player_idle_clip(*chargen_portrait_manager, body);
+        if (body.has_skeleton && body.idle_clip.has_value()) {
+          body.advance_animation(0.0, false, false);
+        }
+        chargen_body = std::move(body);
+        chargen_body_key = body_key;
+      } else {
+        chargen_body.reset();
+        chargen_body_key.clear();
+      }
+    }
+    if (built && chargen_body.has_value()) {
       dao::viewer::HeadPortraitOptions portrait_options;
       portrait_options.pitch = portrait_settings.pitch;
       portrait_options.yaw = portrait_settings.yaw;
@@ -2550,30 +2613,26 @@ int main(int argc, char** argv) {
       portrait_options.background_rgb[1] = background[1];
       portrait_options.background_rgb[2] = background[2];
       std::vector<std::uint8_t> portrait;
-      if (dao::viewer::render_head_portrait(body.live, body.items, 128, portrait,
-                                            portrait_options)) {
+      if (dao::viewer::render_head_portrait(chargen_body->live, chargen_body->items, 128,
+                                            portrait, portrait_options)) {
         chargen_menu.set_portrait(std::move(portrait), 128, 128);
       } else {
         chargen_menu.set_portrait({}, 0, 0);
       }
-      std::vector<dao::viewer::PaperdollPart> parts;
-      dao::viewer::PaperdollPart body_part;
-      body_part.meshes = &body.live;
-      body_part.items = &body.items;
-      if (!body.palette.empty()) {
-        body_part.palette = &body.palette;
-      }
-      parts.push_back(body_part);
-      std::vector<std::uint8_t> preview;
-      if (dao::viewer::render_paperdoll(parts, 340, 700, preview)) {
-        chargen_menu.set_preview(std::move(preview), 340, 700);
-      } else {
-        chargen_menu.set_preview({}, 0, 0);
+      if (body_changed) {
+        update_chargen_preview(0.0);
       }
       return;
     }
+    chargen_body.reset();
+    chargen_body_key.clear();
     chargen_menu.set_portrait({}, 0, 0);
-    chargen_menu.set_preview({}, 0, 0);
+    if (use_vulkan_menu && menu_overlay.ready()) {
+      chargen_preview_texture.rgba.clear();
+      ++chargen_preview_texture.revision;
+    } else {
+      chargen_menu.set_preview({}, 0, 0);
+    }
   };
   const auto build_chargen_gpu_quads = [&]() {
     update_chargen_portrait();
@@ -2604,6 +2663,27 @@ int main(int argc, char** argv) {
       chargen_quads.push_back(quad);
     };
     add_stage_quad(chargen_menu.base_texture(chargen_menu.screen()));
+    if (!chargen_preview_texture.rgba.empty()) {
+      const double x0 = stage_scale * 10.0;
+      const double y0 = stage_scale * 40.0;
+      const double x1 = stage_scale * 350.0;
+      const double y1 = stage_scale * 740.0;
+      dao::ui::DisplayQuad quad;
+      quad.texture = &chargen_preview_texture;
+      quad.corners[0][0] = static_cast<float>(stage_x + x0);
+      quad.corners[0][1] = static_cast<float>(stage_y + y0);
+      quad.corners[1][0] = static_cast<float>(stage_x + x1);
+      quad.corners[1][1] = static_cast<float>(stage_y + y0);
+      quad.corners[2][0] = static_cast<float>(stage_x + x0);
+      quad.corners[2][1] = static_cast<float>(stage_y + y1);
+      quad.corners[3][0] = static_cast<float>(stage_x + x1);
+      quad.corners[3][1] = static_cast<float>(stage_y + y1);
+      quad.tint[0] = 1.0F;
+      quad.tint[1] = 1.0F;
+      quad.tint[2] = 1.0F;
+      quad.alpha = 1.0F;
+      chargen_quads.push_back(quad);
+    }
     const std::size_t layer_bytes = static_cast<std::size_t>(stage_w) * stage_h * 4;
     if (!chargen_overlay_cache.valid || chargen_overlay_cache.width != stage_w ||
         chargen_overlay_cache.height != stage_h ||
@@ -2622,7 +2702,7 @@ int main(int argc, char** argv) {
         chargen_overlay_cache.texture.rgba.resize(layer_bytes);
       }
       chargen_menu.render_overlay(chargen_overlay_cache.texture.rgba, stage_w, stage_h,
-                                  stage_scale);
+                                  stage_scale, false);
       ++chargen_overlay_cache.texture.revision;
       chargen_overlay_cache.valid = true;
     }
@@ -3650,10 +3730,22 @@ int main(int argc, char** argv) {
         double sx = 0.0;
         double sy = 0.0;
         if (options_stage_from_window(event.motion.x, event.motion.y, sx, sy)) {
-          const std::uint64_t before = chargen_menu.revision();
-          chargen_menu.pointer_move(sx, sy);
-          if (chargen_menu.revision() != before) {
-            dirty = true;
+          if (chargen_preview_dragging) {
+            if ((event.motion.state & SDL_BUTTON_LMASK) != 0) {
+              const double delta = sx - chargen_drag_last_x;
+              chargen_drag_last_x = sx;
+              chargen_preview_yaw += delta * 0.008;
+              dirty = true;
+            } else {
+              chargen_preview_dragging = false;
+            }
+          }
+          if (!chargen_preview_dragging) {
+            const std::uint64_t before = chargen_menu.revision();
+            chargen_menu.pointer_move(sx, sy);
+            if (chargen_menu.revision() != before) {
+              dirty = true;
+            }
           }
         }
       } else if (event.type == SDL_MOUSEBUTTONDOWN &&
@@ -3661,14 +3753,24 @@ int main(int argc, char** argv) {
         double sx = 0.0;
         double sy = 0.0;
         if (options_stage_from_window(event.button.x, event.button.y, sx, sy)) {
-          const std::uint64_t before = chargen_menu.revision();
-          chargen_menu.pointer_move(sx, sy);
-          chargen_menu.click(sx, sy);
-          if (chargen_menu.revision() != before) {
+          if (sx >= 10.0 && sx <= 350.0 && sy >= 40.0 && sy <= 740.0) {
+            // Left-drag in the 3D stage orbits the character turntable.
+            chargen_preview_dragging = true;
+            chargen_drag_last_x = sx;
             dirty = true;
+          } else {
+            const std::uint64_t before = chargen_menu.revision();
+            chargen_menu.pointer_move(sx, sy);
+            chargen_menu.click(sx, sy);
+            if (chargen_menu.revision() != before) {
+              dirty = true;
+            }
+            finish_chargen_action();
           }
-          finish_chargen_action();
         }
+      } else if (event.type == SDL_MOUSEBUTTONUP &&
+                 event.button.button == SDL_BUTTON_LEFT && screen == Screen::Chargen) {
+        chargen_preview_dragging = false;
       } else if (event.type == SDL_MOUSEWHEEL && screen == Screen::Chargen) {
         const std::uint64_t before = chargen_menu.revision();
         if (event.wheel.y > 0) {
@@ -3864,6 +3966,13 @@ int main(int argc, char** argv) {
     last_anim_time = animation_now;
     animation_dt = std::clamp(animation_dt, 0.0, 0.1);
     update_save_rollovers(animation_dt);
+    if (screen == Screen::Chargen && !(use_vulkan_menu && menu_overlay.ready())) {
+      update_chargen_portrait();
+      update_chargen_preview(animation_dt);
+      if (renderer != nullptr) {
+        render_chargen_screen();
+      }
+    }
     if (screen == Screen::Menu) {
       if (use_vulkan_menu && menu_overlay.ready()) {
         const auto& quads = title.build_frame(animation_dt, width, height);
@@ -3882,6 +3991,8 @@ int main(int argc, char** argv) {
         SDL_RenderPresent(renderer);
       }
     } else if (screen == Screen::Chargen && use_vulkan_menu && menu_overlay.ready()) {
+      update_chargen_portrait();
+      update_chargen_preview(animation_dt);
       build_chargen_gpu_quads();
       menu_overlay.set_aspect_override(static_cast<float>(width) / height);
       menu_overlay.present_quads(window, chargen_quads, width, height, true);
@@ -3963,6 +4074,8 @@ int main(int argc, char** argv) {
       title.build_frame(0.0, width, height);
       title.compose_cpu(save_canvas, width, height);
     } else if (screen == Screen::Chargen) {
+      update_chargen_portrait();
+      update_chargen_preview(0.0);
       if (use_vulkan_menu && menu_overlay.ready()) {
         build_chargen_gpu_quads();
         compose_display_quads(chargen_quads, save_canvas, width, height);

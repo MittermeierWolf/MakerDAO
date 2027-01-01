@@ -299,4 +299,23 @@ bool build_player_body(PlayerBody& body, const ResourceManager& manager,
   return true;
 }
 
+bool load_player_idle_clip(const ResourceManager& manager, PlayerBody& body) {
+  if (body.idle_clip.has_value()) {
+    return true;
+  }
+  const auto resolution = manager.resolve("mh_m.p.ani");
+  if (resolution.missing()) {
+    return false;
+  }
+  try {
+    body.idle_clip = dao::world::parse_ani(
+        dao::content::read_entry_payload(manager.root() / resolution.winner->container,
+                                         resolution.winner->name),
+        "mh_m.p.ani");
+    return true;
+  } catch (const std::exception&) {
+    return false;
+  }
+}
+
 }  // namespace dao::viewer

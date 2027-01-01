@@ -518,4 +518,8 @@ bool build_player_body(PlayerBody& body, const ResourceManager& manager,
                        const HeadMorphOverrides* morph_overrides = nullptr,
                        const HeadMorph* saved_morph = nullptr);
 
+/// Load the shared humanoid standing idle clip (``mh_m.p.ani``) into a player
+/// body built for a menu preview; returns true when the clip is available.
+[[nodiscard]] bool load_player_idle_clip(const ResourceManager& manager, PlayerBody& body);
+
 }  // namespace dao::viewer

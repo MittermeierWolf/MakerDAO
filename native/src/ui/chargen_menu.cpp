@@ -3619,14 +3619,15 @@ struct ChargenMenu::Impl {
     d.text(face, data.strings.cancel, cancel.x + cancel.w * 0.5, cancel.y + 25.0, kCream, 1);
   }
 
-  void render(std::vector<std::uint8_t>& rgba, int w, int h, double scale) const {
+  void render(std::vector<std::uint8_t>& rgba, int w, int h, double scale,
+              bool include_preview = true) const {
     if (!ready()) {
       return;
     }
     std::fill(rgba.begin(), rgba.end(), 0);
     last_scale = scale > 0.0 ? scale : 1.0;
     Draw d(rgba, w, h, scale);
-    if (body_preview.valid()) {
+    if (include_preview && body_preview.valid()) {
       // Full-body studio preview fills the dark left stage (1024x768 coords).
       d.blit(body_preview, 10.0, 40.0, 340.0, 700.0);
     }
@@ -4010,8 +4011,8 @@ const render::Texture* ChargenMenu::base_texture(ChargenScreen screen) const {
 }
 
 void ChargenMenu::render_overlay(std::vector<std::uint8_t>& rgba, int width, int height,
-                                 double scale) const {
-  impl_->render(rgba, width, height, scale);
+                                 double scale, bool include_preview) const {
+  impl_->render(rgba, width, height, scale, include_preview);
 }
 
 void ChargenMenu::compose_frame(std::vector<std::uint8_t>& rgba, int width, int height,

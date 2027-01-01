@@ -12,6 +12,7 @@
 #include "dao/content/resource_manager.hpp"
 #include "dao/content/talk_table.hpp"
 #include "dao/ui/chargen_menu.hpp"
+#include <chrono>
 #ifdef DAO_CHARGEN_SHOT_VIEWER
 #include "dao/world/appearance.hpp"
 #include "dao/world/body_parts.hpp"
@@ -211,6 +212,16 @@ int main(int argc, char** argv) {
             body, *portrait_manager, *portrait_appearances, *portrait_tables,
             std::string("player_placeholder_") + race_token + "_" + gender_token, error, preset,
             has_morph_overrides ? &morph_overrides : nullptr)) {
+      dao::viewer::load_player_idle_clip(*portrait_manager, body);
+      if (body.has_skeleton && body.idle_clip.has_value()) {
+        body.advance_animation(0.0, false, false);
+        const char* preview_time_env = std::getenv("DAO_CHARGEN_PREVIEW_TIME");
+        const double preview_time =
+            preview_time_env != nullptr ? std::strtod(preview_time_env, nullptr) : 0.35;
+        if (preview_time > 0.0) {
+          body.advance_animation(preview_time, false, false);
+        }
+      }
       dao::viewer::HeadPortraitOptions portrait_options;
       portrait_options.pitch = portrait_settings.pitch;
       portrait_options.yaw = portrait_settings.yaw;
@@ -238,7 +249,22 @@ int main(int argc, char** argv) {
       }
       parts.push_back(body_part);
       std::vector<std::uint8_t> preview;
-      if (dao::viewer::render_paperdoll(parts, 340, 700, preview)) {
+      const auto preview_start = std::chrono::steady_clock::now();
+      double preview_yaw = -0.6;
+      if (const char* yaw_env = std::getenv("DAO_CHARGEN_PREVIEW_YAW"); yaw_env != nullptr) {
+        preview_yaw = std::strtod(yaw_env, nullptr);
+      }
+      const bool preview_ok =
+          dao::viewer::render_paperdoll(parts, 340, 700, preview, preview_yaw);
+      const double preview_ms =
+          std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() -
+                                                    preview_start)
+              .count();
+      if (std::getenv("DAO_CHARGEN_TIMING") != nullptr) {
+        std::fprintf(stderr, "chargen preview: %.2f ms (%zu bytes)\n", preview_ms,
+                     preview.size());
+      }
+      if (preview_ok) {
         menu.set_preview(std::move(preview), 340, 700);
       } else {
         menu.set_preview({}, 0, 0);
