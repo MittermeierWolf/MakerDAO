@@ -93,6 +93,7 @@ OptionParseResult parse_viewer_options(int argc, char** argv) {
   auto& hero_ability_types = result.options.hero_ability_types;
   auto& hero_sound_set = result.options.hero_sound_set;
   auto& hero_portrait = result.options.hero_portrait;
+  auto& hero_difficulty = result.options.hero_difficulty;
   auto& talk_requested = result.options.talk_requested;
   auto& talk_advance = result.options.talk_advance;
   auto& talk_start_node = result.options.talk_start_node;
@@ -289,6 +290,19 @@ OptionParseResult parse_viewer_options(int argc, char** argv) {
       }
     } else if (argument == "--hero-sound-set" && index + 1 < argc) {
       hero_sound_set = argv[++index];
+    } else if (argument == "--hero-difficulty" && index + 1 < argc) {
+      try {
+        const int value = std::stoi(argv[++index]);
+        if (value < 0 || value > 3) {
+          throw std::out_of_range("hierarchy");
+        }
+        hero_difficulty = value;
+      } catch (const std::exception&) {
+        std::cerr << "dao-area-view: --hero-difficulty expects 0..3\n";
+        result.ok = false;
+        result.status = 2;
+        return result;
+      }
     } else if (argument == "--hero-portrait" && index + 1 < argc) {
       const std::string spec = argv[++index];
       float values[7] = {-7.5F, 23.5F, 0.675F, 0.007F, 0.038F, 1.0F, 0.0F};

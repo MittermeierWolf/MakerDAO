@@ -15,6 +15,7 @@ from dao_port.script_vm import (
     ADJUST_FOLLOWER_APPROVAL,
     GET_FOLLOWER_APPROVAL,
     GET_TAG,
+    GET_GAME_DIFFICULTY,
     IS_OBJECT_VALID,
     ensure_default_follower_approval,
     is_companion_approval_id,
@@ -89,6 +90,16 @@ def test_get_local_string_answers_empty_when_absent():
             + bytes([0x05, 0x00]) + struct.pack(">H", GET_LOCAL_STRING) + bytes([0x01]))
     machine, _ = _run(body, {})
     assert machine.stack[machine.sp - 1].data == ""
+
+
+def test_game_difficulty_query():
+    machine, result = _run_with_state(_action(GET_GAME_DIFFICULTY, 0), GameState())
+    assert result.halted == "retn"
+    assert machine.stack[machine.sp - 1].data == 1
+    state = GameState(game_difficulty=2)
+    machine, result = _run_with_state(_action(GET_GAME_DIFFICULTY, 0), state)
+    assert result.halted == "retn"
+    assert machine.stack[machine.sp - 1].data == 2
 
 
 def test_hero_properties_and_abilities_from_chargen():

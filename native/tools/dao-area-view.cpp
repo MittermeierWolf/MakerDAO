@@ -239,6 +239,10 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
   const dao::content::PlotFlagQuery plot_flag_lookup = plot_setup.plot_flag_lookup;
   script_state->module = area_name;
   script_state->hero_tag = player_template;
+  script_state->game_difficulty = options.hero_difficulty;
+  if (options.hero_difficulty != 1) {
+    std::printf("script: game difficulty %d\n", options.hero_difficulty);
+  }
   script_state->plots = plot_state;
   script_state->module_variables = module_variables;
   for (const auto& [property_id, value] : hero_properties) {

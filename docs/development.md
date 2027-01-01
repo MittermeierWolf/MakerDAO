@@ -335,7 +335,8 @@ shipped `portraits.gda` default row and ranges; background colour uses a
 provisional 20-entry palette. The Voice
 group has a Test Voice button that decodes/plays the selected `ss_pc_*` FSB bank
 sample via `decode_soundset_preview`/`VoiceAudioOutput::play_ui_preview`. The selected attribute totals and abilities (`--hero-property`,
-`--hero-ability id:type`) are also written into the fresh save's
+`--hero-ability id:type`, plus `--hero-difficulty 0..3` for the
+`GetGameDifficulty` script state) are also written into the fresh save's
 `SavegameCreatureStats` property list and nested spell/talent/skill lists, and
 restored into the script runtime when a save is loaded. Changed stats/lists are
 rewritten by both C++ and Python `patch_save_bytes`. The Portrait-group settings travel as

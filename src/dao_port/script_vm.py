@@ -124,6 +124,7 @@ GET_M2DA_STRING = 9
 GET_STRING_BY_STRING_ID = 179
 LOG_TRACE = 143
 GET_GAME_MODE = 529
+GET_GAME_DIFFICULTY = 15
 GET_CREATURE_PROPERTY = 738
 IS_IMMORTAL = 219
 IS_PLOT = 217
@@ -282,6 +283,7 @@ VOID_ROUTINES = frozenset({
 })
 
 ROUTINE_NAMES = {
+    GET_GAME_DIFFICULTY: "GetGameDifficulty",
     IS_FOLLOWER: "IsFollower",
     GET_OBJECT_ACTIVE: "GetObjectActive",
     GET_STRING_LENGTH: "GetStringLength",
@@ -395,6 +397,8 @@ class GameState:
     follower_approval: dict[str, int] = field(default_factory=dict)
     follower_approval_description: dict[str, int] = field(default_factory=dict)
     follower_approval_description_text: dict[str, str] = field(default_factory=dict)
+    #: Retail difficulty.gda row (0 Casual, 1 Normal, 2 Hardcore, 3 Nightmare).
+    game_difficulty: int = 1
     modal_abilities: dict[str, set[int]] = field(default_factory=dict)
     module: str = ""
     #: ``DialogIsAmbient`` state of the running conversation.
@@ -1166,6 +1170,8 @@ class Machine:
         if routine == GET_ARRAY_SIZE:
             value = arguments[0] if arguments else _int(0)
             return _int(len(value.data) if value.kind == TYPE_ARRAY else 0)
+        if routine == GET_GAME_DIFFICULTY:
+            return _int(self.state.game_difficulty)
         if routine in (GET_M2DA_ROWS,
                        GET_M2DA_ROW_ID_FROM_ROW_INDEX, GET_M2DA_INT,
                        GET_GAME_MODE, IS_CONTROLLED,

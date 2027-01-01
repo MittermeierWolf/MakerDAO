@@ -172,6 +172,8 @@ struct ViewerOptions {
   // carries the Appearance Portrait slider settings into the new-game save and
   // the in-game HUD head portrait.
   dao::content::SavedPortrait hero_portrait;
+  // ``--hero-difficulty <0..3>`` retail difficulty.gda row for the new game.
+  int hero_difficulty = 1;
   // ``--talk`` starts the conversation with the nearest creature that has one, and
   // ``--talk-advance N`` steps through N lines; both exist so a conversation can be
   // verified in a still frame without a keyboard.

@@ -789,6 +789,20 @@ ctest 55/55, pytest 527 passed/20 skipped, compare_savegame 1239/1239 + byte-ide
 script_run 253/253; sampled Aedan save loads 25 properties / 9 abilities and default
 portrait. Details in `docs/native/phase-147-nested-ability-lists.md`.
 
+## Phase 148 — Difficulty runtime state
+
+Added `GameState::game_difficulty` (default 1 Normal) and implemented
+`GetGameDifficulty` (routine 15) in both native and Python VMs. `ViewerOptions`
+accepts `--hero-difficulty 0..3`; `dao-area-view` seeds the script state and logs
+non-default values; `dao-game` forwards `ChargenSelection::difficulty_id`.
+New Python/native synthetic-call tests; ctest 55/55, pytest 528 passed/20 skipped,
+script_run 253/253 PASS. Headless `--hero-difficulty 2` logs `script: game
+difficulty 2`, invalid 4 rejected. difficulty.gda facts (patch003.erf 1016 bytes,
+sha256 f303597c...c92101d5d84d5eb69b2418df0e40123e547d, rows Casual/Normal/
+Hardcore/Nightmare) recorded in `docs/reverse-engineering/phase-148-difficulty.md`;
+combat scaling columns remain unmapped (state is script-queryable only). Details in
+`docs/native/phase-148-difficulty-runtime.md`.
+
 ## Next Move
 
 1. Real combat follow-up (phases 94/95 targeting, hover glow, 1-point contact,

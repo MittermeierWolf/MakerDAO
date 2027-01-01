@@ -1150,6 +1150,14 @@ void test_hero_properties_and_abilities() {
     return machine.top();
   };
 
+  // GetGameDifficulty() returns GameState::game_difficulty (default 1 Normal).
+  Bytes get_difficulty;
+  emit_action(get_difficulty, 15, 0);
+  emit_retn(get_difficulty);
+  CHECK(run(get_difficulty, state).integer == 1);
+  state.game_difficulty = 2;
+  CHECK(run(get_difficulty, state).integer == 2);
+
   // GetCreatureProperty(GetHero(), PROPERTY_ATTRIBUTE_STRENGTH):
   // the property is pushed before the object (parameter pop order).
   Bytes get_property;

@@ -107,6 +107,7 @@ constexpr std::uint16_t kGetM2daString = 9;
 constexpr std::uint16_t kGetStringByStringId = 179;
 constexpr std::uint16_t kLogTrace = 143;
 constexpr std::uint16_t kGetGameMode = 529;
+constexpr std::uint16_t kGetGameDifficulty = 15;
 constexpr std::uint16_t kGetCreatureProperty = 738;
 constexpr std::uint16_t kEvent = 106;
 constexpr std::uint16_t kSetEventString = 120;
@@ -2497,6 +2498,9 @@ Value Machine::call_routine(std::uint16_t routine, std::uint32_t argc) {
       routine == kSetCreatureGoreLevel || routine == kSetPlaceableState ||
       routine == kCommandMoveToObject || routine == kSetPlotGiver) {
     return make_int(0);
+  }
+  if (routine == kGetGameDifficulty) {
+    return make_int(state_.game_difficulty);
   }
   if (routine == kGetArraySize) {
     const Value value = argument(0);

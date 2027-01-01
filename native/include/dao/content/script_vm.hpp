@@ -138,6 +138,9 @@ struct GameState {
   /// Ability id -> abi_base AbilityType (1 talent, 2 spell, 3 skill); used by
   /// save serialization to place abilities in the right save list.
   std::map<std::int32_t, std::int32_t> hero_ability_types;
+  /// Retail difficulty.gda row (0 Casual, 1 Normal, 2 Hardcore, 3 Nightmare),
+  /// returned by GetGameDifficulty() (routine 15) and set from chargen/options.
+  int game_difficulty = 1;
   /// ``CCParty::PartyApprovalList``: enabled followers carry an approval rating
   /// (-100..100, party-member table only) and optional TLK description strref
   /// (SetFollowerApprovalDescription). Presence in this map == approval enabled.
