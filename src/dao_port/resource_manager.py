@@ -21,9 +21,16 @@ from collections.abc import Collection
 from dataclasses import dataclass
 from pathlib import Path
 
+from .content_overlay import ContentOverlay
 from .index_cache import load_index
+from .mod_stack import ModProfile, load_mo2_instance, load_modlist_profile
 from .resource_container import ResourcePayloadError, read_entry_payload
-from .resource_index import ResourceCandidate, candidate_order, resolve_candidates
+from .resource_index import (
+    ResourceCandidate,
+    build_overlay_index,
+    candidate_order,
+    resolve_candidates,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -90,14 +97,14 @@ def addin_of(container: str) -> str | None:
     return None
 
 
-def _scope_key(candidate: ResourceCandidate) -> tuple[int, int]:
-    """Sort key prefix that decides a winner: layer precedence and priority."""
+def _scope_key(candidate: ResourceCandidate) -> tuple[int, int, int]:
+    """Sort key prefix that decides a winner: layer, priority, mod order."""
 
     return (
         -candidate.precedence,
         -(candidate.manifest_priority if candidate.manifest_priority is not None else -1),
+        -candidate.mod_priority,
     )
-
 
 
 def _normalize(index: dict[str, list[ResourceCandidate]]) -> dict[str, list[ResourceCandidate]]:
@@ -114,8 +121,9 @@ def _normalize(index: dict[str, list[ResourceCandidate]]) -> dict[str, list[Reso
 _LOW_LOD_SUFFIXES = ("_ll", "_lowlod")
 
 
-def variant_candidates(name: str, gender: str | None = None,
-                       lod: str | None = None) -> tuple[str, ...]:
+def variant_candidates(
+    name: str, gender: str | None = None, lod: str | None = None
+) -> tuple[str, ...]:
     """Ordered names to try for a resource, most specific variant first.
 
     ``_ll``/``_lowlod`` are the low-LOD spellings (2.581 ``.mmh`` + 2.581
@@ -159,6 +167,7 @@ class ResourceManager:
         use_cache: bool = True,
         cache_dir: Path | None = None,
         index_loose: bool = True,
+        mod_profile: ModProfile | None = None,
     ) -> None:
         self.root = Path(root).expanduser().resolve()
         self._loose = None
@@ -168,7 +177,15 @@ class ResourceManager:
         self.active_addins = (
             None if active_addins is None else {name.lower() for name in active_addins}
         )
-        if index is None:
+        self.overlay: ContentOverlay | None = None
+        if mod_profile is not None:
+            if index is not None:
+                raise ValueError("an explicit index cannot be combined with a mod profile")
+            logger.debug("building overlay resource index for %s", self.root)
+            self.overlay = ContentOverlay.from_profile(self.root, mod_profile)
+            index = build_overlay_index(self.overlay, max_entries=max_entries)
+            source = "overlay"
+        elif index is None:
             logger.debug("building resource index for %s", self.root)
             index, source = load_index(
                 self.root,
@@ -176,7 +193,9 @@ class ResourceManager:
                 use_cache=use_cache,
                 cache_dir=cache_dir,
             )
-            logger.debug("resource index source: %s", source)
+        else:
+            source = "explicit"
+        logger.debug("resource index source: %s", source)
         self.index = _normalize(index)
         logger.debug(
             "resource manager: %d names, language %s, include_disabled %s, active addins %s",
@@ -215,7 +234,9 @@ class ResourceManager:
 
     def resolve(self, name: str) -> Resolution:
         key = name.lower()
-        candidates = [candidate for candidate in self.index.get(key, []) if self._in_scope(candidate)]
+        candidates = [
+            candidate for candidate in self.index.get(key, []) if self._in_scope(candidate)
+        ]
         kept = tuple(resolve_candidates(candidates, self.language, self.include_disabled))
         winner = kept[0] if kept else None
         containers = {candidate.container for candidate in kept}
@@ -249,8 +270,9 @@ class ResourceManager:
             tied=tied,
         )
 
-    def resolve_variant(self, name: str, gender: str | None = None,
-                        lod: str | None = None) -> Resolution:
+    def resolve_variant(
+        self, name: str, gender: str | None = None, lod: str | None = None
+    ) -> Resolution:
         """Resolve ``name``, preferring an explicitly requested variant."""
         for variant in variant_candidates(name, gender, lod):
             resolution = self.resolve(variant)
@@ -258,11 +280,21 @@ class ResourceManager:
                 return resolution
         return self.resolve(name)
 
+    def _physical_path(self, candidate: ResourceCandidate) -> Path:
+        if self.overlay is not None:
+            found = self.overlay.find(candidate.container)
+            if found is None:
+                raise ResourceManagerError(
+                    f"resource source missing from overlay: {candidate.container!r}"
+                )
+            return found.physical
+        return self.root / candidate.container
+
     def path(self, name: str) -> Path:
         resolution = self.resolve(name)
         if resolution.winner is None:
             raise ResourceManagerError(f"resource {name!r} was not found")
-        return self.root / resolution.winner.container
+        return self._physical_path(resolution.winner)
 
     def read(self, name: str) -> bytes:
         return self.read_resolution(self.resolve(name))
@@ -271,9 +303,12 @@ class ResourceManager:
         winner = resolution.winner
         if winner is None:
             raise ResourceManagerError(f"resource {resolution.name!r} was not found")
+        source = self._physical_path(winner)
         try:
-            return read_entry_payload(self.root / winner.container, winner.name)
-        except ResourcePayloadError as error:
+            if winner.loose:
+                return source.read_bytes()
+            return read_entry_payload(source, winner.name)
+        except (ResourcePayloadError, OSError) as error:
             raise ResourceManagerError(str(error)) from error
 
     def list_extension(self, extension: str) -> list[str]:
@@ -304,7 +339,22 @@ def main(argv: list[str] | None = None) -> int:
         help="active addin directory name (repeatable); default keeps every addin",
     )
     parser.add_argument("--include-disabled", action="store_true", help="keep Enabled=0 candidates")
-    parser.add_argument("--no-cache", action="store_true", help="rebuild the index instead of using the cache")
+    parser.add_argument(
+        "--mo2-instance",
+        type=Path,
+        help="portable Mod Organizer 2 instance directory (reads ModOrganizer.ini/profiles)",
+    )
+    parser.add_argument("--profile", help="MO2 profile name (overrides selected_profile)")
+    parser.add_argument("--mods", type=Path, help="explicit mods directory for a mod stack")
+    parser.add_argument("--modlist", type=Path, help="explicit modlist.txt for a mod stack")
+    parser.add_argument(
+        "--overwrite",
+        type=Path,
+        help="explicit MO2 overwrite directory for a mod stack",
+    )
+    parser.add_argument(
+        "--no-cache", action="store_true", help="rebuild the index instead of using the cache"
+    )
     parser.add_argument("--cache-dir", type=Path, help="directory for the index cache")
     parser.add_argument("--pretty", action="store_true", help="indent JSON output")
     parser.add_argument("-v", "--verbose", action="store_true", help="log resolution details")
@@ -314,6 +364,18 @@ def main(argv: list[str] | None = None) -> int:
         format="%(levelname)s %(name)s: %(message)s",
     )
 
+    mod_profile = None
+    if args.mo2_instance:
+        if args.mods or args.modlist:
+            parser.error("--mo2-instance cannot be combined with --mods/--modlist")
+        mod_profile = load_mo2_instance(args.mo2_instance, args.profile)
+    elif args.mods or args.modlist:
+        if not (args.mods and args.modlist):
+            parser.error("--mods and --modlist must be used together")
+        mod_profile = load_modlist_profile(args.mods, args.modlist, args.overwrite)
+    elif args.profile or args.overwrite:
+        parser.error("--profile/--overwrite require --mo2-instance or --mods/--modlist")
+
     manager = ResourceManager(
         args.root,
         language=args.language,
@@ -321,6 +383,7 @@ def main(argv: list[str] | None = None) -> int:
         active_addins=args.addin,
         use_cache=not args.no_cache,
         cache_dir=args.cache_dir,
+        mod_profile=mod_profile,
     )
     payload: dict[str, object] = {}
     if args.list_ext:

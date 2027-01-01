@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cstdlib>
+#include <fstream>
 #include <set>
 #include <string>
 #include <utility>
@@ -39,7 +40,8 @@ namespace fs = std::filesystem;
 }
 
 [[nodiscard]] bool same_scope(const ResourceCandidate& left, const ResourceCandidate& right) {
-  return left.precedence == right.precedence && priority_of(left) == priority_of(right);
+  return left.precedence == right.precedence && priority_of(left) == priority_of(right) &&
+         left.mod_priority == right.mod_priority;
 }
 
 [[nodiscard]] std::vector<std::string> split_path(std::string_view container) {
@@ -99,6 +101,23 @@ ResourceManager::ResourceManager(fs::path root,
   normalize(index);
 }
 
+ResourceManager::ResourceManager(fs::path root, const ModProfile& profile,
+                                 ResourceManagerOptions options)
+    : root_(resolve_root(root)), options_(std::move(options)) {
+  if (options_.language) {
+    options_.language = lower_ascii(*options_.language);
+  }
+  if (options_.active_addins) {
+    std::set<std::string> lowered;
+    for (const auto& name : *options_.active_addins) {
+      lowered.insert(lower_ascii(name));
+    }
+    options_.active_addins = std::move(lowered);
+  }
+  overlay_ = std::make_shared<ContentOverlay>(ContentOverlay::from_profile(root_, profile));
+  normalize(build_index(*overlay_, options_.max_entries));
+}
+
 void ResourceManager::normalize(
     const std::map<std::string, std::vector<ResourceCandidate>>& index) {
   index_.clear();
@@ -147,13 +166,23 @@ Resolution ResourceManager::resolve(std::string_view name) const {
   resolution.ambiguous = containers.size() > 1;
   if (resolution.winner) {
     const auto& winner = *resolution.winner;
-    resolution.tied = std::any_of(resolution.candidates.begin() + 1,
-                                  resolution.candidates.end(),
-                                  [&winner](const ResourceCandidate& candidate) {
-                                    return same_scope(candidate, winner);
-                                  });
+    resolution.tied = std::any_of(
+        resolution.candidates.begin() + 1, resolution.candidates.end(),
+        [&winner](const ResourceCandidate& candidate) { return same_scope(candidate, winner); });
   }
   return resolution;
+}
+
+fs::path ResourceManager::physical_path(const ResourceCandidate& candidate) const {
+  if (overlay_) {
+    const auto found = overlay_->find(candidate.container);
+    if (!found) {
+      throw ResourceManagerError("resource source missing from overlay: \"" + candidate.container +
+                                 "\"");
+    }
+    return found->physical;
+  }
+  return root_ / candidate.container;
 }
 
 fs::path ResourceManager::path(std::string_view name) const {
@@ -161,7 +190,7 @@ fs::path ResourceManager::path(std::string_view name) const {
   if (!resolution.winner) {
     throw ResourceManagerError("resource \"" + std::string(name) + "\" was not found");
   }
-  return root_ / resolution.winner->container;
+  return physical_path(*resolution.winner);
 }
 
 std::vector<std::byte> ResourceManager::read(std::string_view name) const {
@@ -172,8 +201,25 @@ std::vector<std::byte> ResourceManager::read_resolution(const Resolution& resolu
   if (!resolution.winner) {
     throw ResourceManagerError("resource \"" + resolution.name + "\" was not found");
   }
+  const auto source = physical_path(*resolution.winner);
   try {
-    return read_entry_payload(root_ / resolution.winner->container, resolution.winner->name);
+    if (resolution.winner->loose) {
+      std::ifstream stream(source, std::ios::binary);
+      if (!stream) {
+        throw ResourceManagerError("could not read loose resource \"" + resolution.name + "\"");
+      }
+      const std::vector<char> bytes((std::istreambuf_iterator<char>(stream)),
+                                    std::istreambuf_iterator<char>());
+      std::vector<std::byte> result;
+      result.reserve(bytes.size());
+      for (const char character : bytes) {
+        result.push_back(static_cast<std::byte>(static_cast<unsigned char>(character)));
+      }
+      return result;
+    }
+    return read_entry_payload(source, resolution.winner->name);
+  } catch (const ResourceManagerError&) {
+    throw;
   } catch (const std::exception& exception) {
     throw ResourceManagerError(exception.what());
   }
@@ -216,8 +262,7 @@ std::vector<std::string> variant_candidates(std::string_view name,
     gender_suffix = "_";
     gender_suffix += static_cast<char>(std::tolower((*gender)[0]));
   }
-  const bool low_lod = lod && !lod->empty() &&
-                       lower_ascii(std::string(*lod)).rfind("low", 0) == 0;
+  const bool low_lod = lod && !lod->empty() && lower_ascii(std::string(*lod)).rfind("low", 0) == 0;
 
   std::vector<std::string> ordered;
   if (low_lod) {

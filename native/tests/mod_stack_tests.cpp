@@ -8,11 +8,64 @@
 
 #include "dao/content/content_overlay.hpp"
 #include "dao/content/mod_stack.hpp"
+#include "dao/content/resource_manager.hpp"
 #include "test_support.hpp"
 
 namespace fs = std::filesystem;
 
 namespace {
+
+using Bytes = std::vector<std::byte>;
+
+void put_u16(Bytes& data, std::size_t offset, std::uint16_t value) {
+  data[offset] = static_cast<std::byte>(value & 0xFF);
+  data[offset + 1] = static_cast<std::byte>((value >> 8) & 0xFF);
+}
+
+void put_u32(Bytes& data, std::size_t offset, std::uint32_t value) {
+  for (std::size_t index = 0; index < 4; ++index) {
+    data[offset + index] = static_cast<std::byte>((value >> (8 * index)) & 0xFF);
+  }
+}
+
+void put_utf16le(Bytes& data, std::size_t offset, std::size_t max_bytes, std::string_view text) {
+  for (std::size_t index = 0; index < text.size() && (index + 1) * 2 <= max_bytes; ++index) {
+    put_u16(data, offset + index * 2,
+            static_cast<std::uint16_t>(static_cast<unsigned char>(text[index])));
+  }
+}
+
+Bytes build_erf(const std::vector<std::pair<std::string, std::string>>& entries) {
+  std::size_t payload_size = 0;
+  for (const auto& [name, payload] : entries) {
+    static_cast<void>(name);
+    payload_size += payload.size();
+  }
+  Bytes data(0x20 + 72 * entries.size() + payload_size, std::byte{0});
+  put_utf16le(data, 0, 16, "ERF V2.0");
+  put_u32(data, 0x10, static_cast<std::uint32_t>(entries.size()));
+  std::size_t payload_pos = 0x20 + 72 * entries.size();
+  for (std::size_t index = 0; index < entries.size(); ++index) {
+    const auto& [name, payload] = entries[index];
+    const auto entry = 0x20 + index * 72;
+    put_utf16le(data, entry, 64, name);
+    put_u32(data, entry + 64, static_cast<std::uint32_t>(payload_pos));
+    put_u32(data, entry + 68, static_cast<std::uint32_t>(payload.size()));
+    for (std::size_t offset = 0; offset < payload.size(); ++offset) {
+      data[payload_pos + offset] =
+          static_cast<std::byte>(static_cast<unsigned char>(payload[offset]));
+    }
+    payload_pos += payload.size();
+  }
+  return data;
+}
+
+void write_bytes(const fs::path& path, const Bytes& data) {
+  fs::create_directories(path.parent_path());
+  std::ofstream stream(path, std::ios::binary);
+  stream.write(reinterpret_cast<const char*>(data.data()),
+               static_cast<std::streamsize>(data.size()));
+}
 
 void write_text(const fs::path& path, std::string_view text) {
   fs::create_directories(path.parent_path());
@@ -154,6 +207,104 @@ void test_mo2_instance_and_overlay() {
   CHECK(!dao::content::is_loose_override_path("packages/core/data/foo.erf"));
 }
 
+std::string payload_text(const std::vector<std::byte>& data) {
+  return std::string(reinterpret_cast<const char*>(data.data()), data.size());
+}
+
+void test_base_loose_override_resolution() {
+  TempRoot temp;
+  const auto game = temp.path / "game";
+  write_bytes(game / "packages" / "core" / "data" / "base.erf",
+              build_erf({{"shared.utc", "base-shared"}}));
+  const auto loose = game / "packages" / "core" / "override" / "Loose.UTC";
+  write_text(loose, "loose-payload");
+
+  const dao::content::ResourceManager manager(game);
+  const auto resolution = manager.resolve("loose.utc");
+  CHECK(resolution.winner.has_value());
+  CHECK(resolution.winner->layer == "override");
+  CHECK(resolution.winner->precedence == 400);
+  CHECK(resolution.winner->loose);
+  CHECK(resolution.winner->mod_priority == 0);
+  CHECK(resolution.winner->container == "packages/core/override/Loose.UTC");
+  CHECK(manager.path("Loose.UTC") == loose);
+  CHECK(payload_text(manager.read("loose.utc")) == "loose-payload");
+  const auto listed = manager.list_extension("utc");
+  CHECK(listed.size() == 2);
+  CHECK(listed[0] == "Loose.UTC");
+  CHECK(listed[1] == "shared.utc");
+}
+
+void test_mo2_overlay_resource_resolution() {
+  TempRoot temp;
+  const auto game = temp.path / "game";
+  write_bytes(game / "packages" / "core" / "data" / "base.erf",
+              build_erf({{"shared.utc", "base-shared"}, {"only_base.utc", "base"}}));
+  write_text(game / "packages" / "core" / "override" / "base_loose.utc", "base-loose");
+
+  const auto instance = temp.path / "mo2";
+  write_text(instance / "profiles" / "Default" / "modlist.txt", "+TopMod\n+LowMod\n-DisabledMod\n");
+  write_text(instance / "ModOrganizer.ini", "[General]\nselected_profile=Default\n");
+  const auto mods = instance / "mods";
+  for (const auto* mod : {"TopMod", "LowMod", "DisabledMod"}) {
+    fs::create_directories(mods / mod / "packages" / "core" / "override");
+  }
+  write_text(mods / "TopMod" / "packages" / "core" / "override" / "shared.utc", "top-loose");
+  write_text(mods / "TopMod" / "packages" / "core" / "override" / "prio.utc", "top-prio!");
+  write_text(mods / "LowMod" / "packages" / "core" / "override" / "shared.utc", "low");
+  write_text(mods / "LowMod" / "packages" / "core" / "override" / "prio.utc", "low-prio");
+  write_text(mods / "LowMod" / "packages" / "core" / "override" / "sub" / "prio.utc", "low-sub");
+  write_text(mods / "DisabledMod" / "packages" / "core" / "override" / "disabled.utc", "off");
+  write_text(mods / "TopMod" / "packages" / "core" / "override" / "overwrite.utc", "top-ow");
+  write_text(
+      mods / "TopMod" / "Addins" / "mymod" / "manifest.xml",
+      R"(<Manifest Type="AddIn"><AddInsList><AddInItem UID="MOD_UID" Name="MOD_UID" Priority="50" Enabled="0"/></AddInsList></Manifest>)");
+  write_bytes(mods / "TopMod" / "Addins" / "mymod" / "data" / "mymod.erf",
+              build_erf({{"mod.gda", "mod-payload"}}));
+  write_text(instance / "overwrite" / "packages" / "core" / "override" / "overwrite.utc",
+             "overwrite!");
+  write_text(instance / "overwrite" / "packages" / "core" / "override" / "shared.utc",
+             "overwrite-shared");
+  write_bytes(mods / "TopMod" / "packages" / "core" / "data" / "base.erf",
+              build_erf({{"top_shadowed.gda", "x"}}));
+
+  const auto profile = dao::content::load_mo2_instance(instance);
+  const dao::content::ResourceManager manager(game, profile);
+
+  const auto shared = manager.resolve("shared.utc");
+  CHECK(shared.winner.has_value());
+  CHECK(shared.winner->container == "packages/core/override/shared.utc");
+  CHECK(shared.winner->layer == "override");
+  CHECK(shared.winner->loose);
+  CHECK(shared.winner->mod_priority == 3);
+  CHECK(payload_text(manager.read("shared.utc")) == "overwrite-shared");
+
+  const auto prio = manager.resolve("prio.utc");
+  CHECK(prio.winner.has_value());
+  CHECK(prio.winner->mod_priority == 2);
+  CHECK(payload_text(manager.read("prio.utc")) == "top-prio!");
+  CHECK(!manager.resolve("disabled.utc").winner.has_value());
+  CHECK(!manager.resolve("only_base.utc").winner.has_value());
+
+  const auto shadowed = manager.resolve("top_shadowed.gda");
+  CHECK(shadowed.winner.has_value());
+  CHECK(shadowed.winner->container == "packages/core/data/base.erf");
+  CHECK(payload_text(manager.read("top_shadowed.gda")) == "x");
+
+  const auto base_loose = manager.resolve("base_loose.utc");
+  CHECK(base_loose.winner.has_value());
+  CHECK(base_loose.winner->mod_priority == 0);
+  CHECK(payload_text(manager.read("base_loose.utc")) == "base-loose");
+
+  const auto mod = manager.resolve("mod.gda");
+  CHECK(mod.winner.has_value());
+  CHECK(mod.winner->container == "Addins/mymod/data/mymod.erf");
+  CHECK(mod.winner->content_uid == std::optional<std::string>("MOD_UID"));
+  CHECK(mod.winner->manifest_priority == std::optional<std::int64_t>(50));
+  CHECK(!mod.winner->content_enabled.has_value());
+  CHECK(payload_text(manager.read("mod.gda")) == "mod-payload");
+}
+
 }  // namespace
 
 int main() {
@@ -161,5 +312,7 @@ int main() {
     test_parse_modlist();
     test_profile_priority_and_directory_lookup();
     test_mo2_instance_and_overlay();
+    test_base_loose_override_resolution();
+    test_mo2_overlay_resource_resolution();
   });
 }

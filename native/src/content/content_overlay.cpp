@@ -25,7 +25,7 @@ namespace fs = std::filesystem;
 }  // namespace
 
 bool has_container_suffix(std::string_view relative) {
-  const auto lowered = lower_ascii(std::string(relative));
+  const auto lowered = ascii_lower(std::string(relative));
   const auto ends = [&lowered](std::string_view suffix) {
     return lowered.size() >= suffix.size() &&
            lowered.compare(lowered.size() - suffix.size(), suffix.size(), suffix) == 0;
@@ -39,7 +39,7 @@ bool is_loose_override_path(std::string_view relative) {
   for (;;) {
     const auto slash = relative.find('/', start);
     const auto end = slash == std::string_view::npos ? relative.size() : slash;
-    parts.push_back(lower_ascii(std::string(relative.substr(start, end - start))));
+    parts.push_back(ascii_lower(std::string(relative.substr(start, end - start))));
     if (slash == std::string_view::npos) {
       break;
     }
@@ -126,7 +126,7 @@ void ContentOverlay::scan_layer(const OverlayLayer& layer) {
   std::sort(discovered.begin(), discovered.end(),
             [](const auto& left, const auto& right) { return left.first < right.first; });
   for (const auto& [relative, physical] : discovered) {
-    const auto key = lower_ascii(relative);
+    const auto key = ascii_lower(relative);
     const auto existing = files_.find(key);
     if (existing != files_.end() && existing->second.priority >= layer.priority) {
       continue;
@@ -138,7 +138,7 @@ void ContentOverlay::scan_layer(const OverlayLayer& layer) {
 std::optional<OverlayFile> ContentOverlay::find(std::string_view relative) const {
   std::string text(relative);
   std::replace(text.begin(), text.end(), '\\', '/');
-  const auto found = files_.find(lower_ascii(text));
+  const auto found = files_.find(ascii_lower(text));
   if (found == files_.end()) {
     return std::nullopt;
   }

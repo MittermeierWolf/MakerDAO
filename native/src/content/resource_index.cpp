@@ -13,6 +13,7 @@
 
 #include "dao/content/catalog.hpp"
 #include "dao/content/container.hpp"
+#include "dao/content/content_overlay.hpp"
 
 namespace dao::content {
 namespace {
@@ -71,21 +72,11 @@ namespace fs = std::filesystem;
   return error ? absolute : canonical;
 }
 
-[[nodiscard]] bool has_container_suffix(std::string_view name) {
-  if (name.size() < 4) {
-    return false;
-  }
-  const auto suffix = name.substr(name.size() - 4);
-  std::string lowered(suffix);
-  lowered = lower_ascii(std::move(lowered));
-  return lowered == ".erf" || lowered == ".rim";
-}
-
 [[nodiscard]] std::vector<fs::path> container_paths(const fs::path& root) {
   std::vector<fs::path> paths;
   std::error_code error;
-  for (fs::recursive_directory_iterator iterator(
-           root, fs::directory_options::skip_permission_denied, error),
+  for (fs::recursive_directory_iterator
+           iterator(root, fs::directory_options::skip_permission_denied, error),
        end;
        iterator != end; iterator.increment(error)) {
     if (error) {
@@ -117,8 +108,8 @@ std::optional<std::string> detect_language(std::string_view relative_path) {
 
   // (?:^|/)(?:audio/vo|vo|loc|localization)/([a-z]{2}-[a-z]{2})(?:/|$)
   for (std::size_t index = 0; index < segments.size(); ++index) {
-    if (segments[index] == "audio" && index + 2 < segments.size() &&
-        segments[index + 1] == "vo" && is_language_segment(segments[index + 2])) {
+    if (segments[index] == "audio" && index + 2 < segments.size() && segments[index + 1] == "vo" &&
+        is_language_segment(segments[index + 2])) {
       return segments[index + 2];
     }
     if ((segments[index] == "vo" || segments[index] == "loc" ||
@@ -163,8 +154,8 @@ std::pair<std::string, int> layer_for(std::string_view relative_path) {
   return {"other", 0};
 }
 
-std::vector<ResourceCandidate> select_for_language(
-    const std::vector<ResourceCandidate>& candidates, std::string_view language) {
+std::vector<ResourceCandidate> select_for_language(const std::vector<ResourceCandidate>& candidates,
+                                                   std::string_view language) {
   const auto wanted = lower_ascii(std::string(language));
   std::vector<ResourceCandidate> result;
   for (const auto& candidate : candidates) {
@@ -219,26 +210,26 @@ bool candidate_order_less(const ResourceCandidate& left, const ResourceCandidate
   if (left_patch != right_patch) {
     return left_patch > right_patch;
   }
+  if (left.mod_priority != right.mod_priority) {
+    return left.mod_priority > right.mod_priority;
+  }
   return lower_ascii(left.container) < lower_ascii(right.container);
 }
 
 bool candidate_is_loadable(const ResourceCandidate& candidate,
-                           const std::optional<std::string>& language,
-                           bool include_disabled) {
-  if (!include_disabled && candidate.content_enabled.has_value() &&
-      !*candidate.content_enabled) {
+                           const std::optional<std::string>& language, bool include_disabled) {
+  if (!include_disabled && candidate.content_enabled.has_value() && !*candidate.content_enabled) {
     return false;
   }
-  if (language && candidate.language &&
-      *candidate.language != lower_ascii(*language)) {
+  if (language && candidate.language && *candidate.language != lower_ascii(*language)) {
     return false;
   }
   return true;
 }
 
-std::vector<ResourceCandidate> resolve_candidates(
-    const std::vector<ResourceCandidate>& candidates,
-    const std::optional<std::string>& language, bool include_disabled) {
+std::vector<ResourceCandidate> resolve_candidates(const std::vector<ResourceCandidate>& candidates,
+                                                  const std::optional<std::string>& language,
+                                                  bool include_disabled) {
   std::vector<ResourceCandidate> kept;
   for (const auto& candidate : candidates) {
     if (candidate_is_loadable(candidate, language, include_disabled)) {
@@ -248,6 +239,117 @@ std::vector<ResourceCandidate> resolve_candidates(
   std::stable_sort(kept.begin(), kept.end(), candidate_order_less);
   return kept;
 }
+
+namespace {
+
+void append_table_candidates(std::map<std::string, std::vector<ResourceCandidate>>& index,
+                             const std::string& container_text, const std::string& relative_text,
+                             const std::string& version, const Container& container,
+                             const ContentItem* content, int mod_priority) {
+  const auto [layer, precedence] = layer_for(relative_text);
+  const auto language = detect_language(relative_text);
+  std::optional<bool> content_enabled;
+  if (content != nullptr) {
+    // A mod row in modlist.txt is the user's enable state; only base-install
+    // addin manifests keep their shipped Enabled attribute.
+    content_enabled = content->enabled;
+    if (mod_priority > 0) {
+      content_enabled.reset();
+    }
+  }
+  for (const auto& entry : container.entries) {
+    if (entry.name.empty()) {
+      continue;
+    }
+    ResourceCandidate candidate;
+    candidate.name = entry.name;
+    candidate.container = container_text;
+    candidate.version = version;
+    candidate.offset = entry.offset;
+    candidate.stored_bytes = entry.stored_bytes;
+    candidate.unpacked_bytes = entry.unpacked_bytes;
+    candidate.layer = layer;
+    candidate.precedence = precedence;
+    if (content != nullptr) {
+      candidate.content_uid = content->uid;
+      candidate.manifest_priority = content->priority;
+      candidate.content_enabled = content_enabled;
+      candidate.content_module = content->uid;
+      candidate.extends_module = content->extended_module_uid;
+    }
+    candidate.language = language;
+    candidate.mod_priority = mod_priority;
+    candidate.loose = false;
+    index[entry.name].push_back(std::move(candidate));
+  }
+}
+
+[[nodiscard]] ResourceCandidate make_loose_override_candidate(const std::string& relative,
+                                                              std::uintmax_t size,
+                                                              int mod_priority) {
+  const auto slash = relative.rfind('/');
+  ResourceCandidate candidate;
+  candidate.name = slash == std::string::npos ? relative : relative.substr(slash + 1);
+  candidate.container = relative;
+  candidate.stored_bytes = static_cast<std::uint32_t>(size);
+  candidate.layer = "override";
+  candidate.precedence = 400;
+  candidate.language = detect_language(relative);
+  candidate.mod_priority = mod_priority;
+  candidate.loose = true;
+  return candidate;
+}
+
+void append_loose_override_files(std::map<std::string, std::vector<ResourceCandidate>>& index,
+                                 const fs::path& root_path) {
+  std::error_code error;
+  for (fs::recursive_directory_iterator
+           iterator(root_path, fs::directory_options::skip_permission_denied, error),
+       end;
+       iterator != end; iterator.increment(error)) {
+    if (error) {
+      error.clear();
+      continue;
+    }
+    const auto& path = iterator->path();
+    if (!fs::is_regular_file(path, error)) {
+      continue;
+    }
+    const auto relative = path.lexically_relative(root_path).generic_string();
+    if (has_container_suffix(relative) || !is_loose_override_path(relative)) {
+      continue;
+    }
+    const auto size = fs::file_size(path, error);
+    if (error) {
+      error.clear();
+      continue;
+    }
+    auto candidate = make_loose_override_candidate(relative, size, 0);
+    index[candidate.name].push_back(std::move(candidate));
+  }
+}
+
+[[nodiscard]] std::unordered_map<std::string, ContentItem> overlay_addin_metadata(
+    const ContentOverlay& overlay) {
+  std::unordered_map<std::string, ContentItem> metadata;
+  for (const auto& [key, file] : overlay.files()) {
+    const auto parts = path_segments(key);
+    if (parts.size() != 3 || (parts[0] != "addins" && parts[0] != "offers") ||
+        parts[2] != "manifest.xml") {
+      continue;
+    }
+    ContentCatalog catalog;
+    parse_manifest(file.physical, catalog);
+    for (const auto& item : catalog.items) {
+      if (item.kind == "addin") {
+        metadata[parts[1]] = item;
+      }
+    }
+  }
+  return metadata;
+}
+
+}  // namespace
 
 std::map<std::string, std::vector<ResourceCandidate>> build_index(const fs::path& root,
                                                                   std::uint32_t max_entries) {
@@ -281,6 +383,7 @@ std::map<std::string, std::vector<ResourceCandidate>> build_index(const fs::path
     const auto relative_path = container_path.lexically_relative(root_path);
     const auto relative = relative_path.generic_string();
     const auto [layer, precedence] = layer_for(relative);
+    const auto version = std::string(to_string(container.version));
 
     const ContentItem* content = nullptr;
     if (layer == "addins") {
@@ -293,31 +396,62 @@ std::map<std::string, std::vector<ResourceCandidate>> build_index(const fs::path
       }
     }
 
-    const auto language = detect_language(relative);
-    const auto version = std::string(to_string(container.version));
+    append_table_candidates(index, relative, relative, version, container, content, 0);
+    (void)precedence;
+  }
 
-    for (const auto& entry : container.entries) {
-      if (entry.name.empty()) {
+  append_loose_override_files(index, root_path);
+
+  for (auto& [name, candidates] : index) {
+    static_cast<void>(name);
+    std::stable_sort(candidates.begin(), candidates.end(), candidate_order_less);
+  }
+  return index;
+}
+
+std::map<std::string, std::vector<ResourceCandidate>> build_index(const ContentOverlay& overlay,
+                                                                  std::uint32_t max_entries) {
+  std::map<std::string, std::vector<ResourceCandidate>> index;
+  ContainerOptions options;
+  options.max_entries = max_entries;
+  const auto addin_metadata = overlay_addin_metadata(overlay);
+
+  for (const auto& [key, file] : overlay.files()) {
+    static_cast<void>(key);
+    const auto& relative = file.relative;
+    if (has_container_suffix(relative)) {
+      Container container;
+      try {
+        container = read_container(file.physical, options);
+      } catch (const std::exception&) {
         continue;
       }
-      ResourceCandidate candidate;
-      candidate.name = entry.name;
-      candidate.container = relative;
-      candidate.version = version;
-      candidate.offset = entry.offset;
-      candidate.stored_bytes = entry.stored_bytes;
-      candidate.unpacked_bytes = entry.unpacked_bytes;
-      candidate.layer = layer;
-      candidate.precedence = precedence;
-      if (content != nullptr) {
-        candidate.content_uid = content->uid;
-        candidate.manifest_priority = content->priority;
-        candidate.content_enabled = content->enabled;
-        candidate.content_module = content->uid;
-        candidate.extends_module = content->extended_module_uid;
+      if (!container.supported) {
+        continue;
       }
-      candidate.language = language;
-      index[entry.name].push_back(std::move(candidate));
+      const auto [layer, precedence] = layer_for(relative);
+      static_cast<void>(precedence);
+      const ContentItem* content = nullptr;
+      if (layer == "addins") {
+        const auto parts = path_segments(relative);
+        if (parts.size() > 1) {
+          const auto found = addin_metadata.find(lower_ascii(parts[1]));
+          if (found != addin_metadata.end()) {
+            content = &found->second;
+          }
+        }
+      }
+      const auto version = std::string(to_string(container.version));
+      append_table_candidates(index, relative, relative, version, container, content,
+                              file.priority);
+    } else if (is_loose_override_path(relative)) {
+      std::error_code error;
+      const auto size = fs::file_size(file.physical, error);
+      if (error) {
+        continue;
+      }
+      auto candidate = make_loose_override_candidate(relative, size, file.priority);
+      index[candidate.name].push_back(std::move(candidate));
     }
   }
 

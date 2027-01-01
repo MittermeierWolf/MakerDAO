@@ -15,7 +15,8 @@ from concurrent.futures import ProcessPoolExecutor
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
-from .content_catalog import load_catalog
+from .content_catalog import load_catalog, parse_manifest
+from .content_overlay import ContentOverlay, has_container_suffix, is_loose_override_path
 from .resource_inventory import inspect_table, inventory
 
 # ``audio/vo`` and ``loc`` appear in the shipped installation. The bare
@@ -43,6 +44,8 @@ class ResourceCandidate:
     language: str | None
     content_module: str | None
     extends_module: str | None
+    mod_priority: int = 0
+    loose: bool = False
 
 
 def detect_language(path: Path) -> str | None:
@@ -93,14 +96,17 @@ def patch_number(container: str) -> int:
     return int(match.group(1)) if match else -1
 
 
-def candidate_order(candidate: ResourceCandidate) -> tuple[int, int, int, int, str]:
+def candidate_order(
+    candidate: ResourceCandidate,
+) -> tuple[int, int, int, int, int, str]:
     """Ordering key used by the heuristic resolution.
 
     Readable containers win over opaque V2.2 containers first (the port cannot
     decrypt V2.2 payloads, so a readable copy with the same name is preferred
     rather than shadowing it with unreadable bytes). Then higher layer
     precedence wins, then the higher manifest ``Priority``, then the newest
-    patch, then a stable path order. This is deliberately centralized so a
+    patch, then the higher mod-stack priority (MO2 profile order; base install
+    is 0), then a stable path order. This is deliberately centralized so a
     later runtime can replace one policy instead of duplicating sort logic.
     """
 
@@ -109,6 +115,7 @@ def candidate_order(candidate: ResourceCandidate) -> tuple[int, int, int, int, s
         -candidate.precedence,
         -(candidate.manifest_priority if candidate.manifest_priority is not None else -1),
         -patch_number(candidate.container),
+        -candidate.mod_priority,
         candidate.container.lower(),
     )
 
@@ -177,6 +184,53 @@ def _addin_metadata(catalog) -> dict:
     }
 
 
+def _candidates_for_table(
+    container_text: str,
+    relative_text: str,
+    version: str | None,
+    entries,
+    addin_metadata: dict,
+    mod_priority: int = 0,
+) -> list[ResourceCandidate]:
+    relative = Path(relative_text)
+    layer, precedence = layer_for(relative)
+    content = None
+    if layer == "addins":
+        parts = relative.parts
+        if len(parts) > 1:
+            content = addin_metadata.get(parts[1].lower())
+    language = detect_language(relative)
+    # A mod row in modlist.txt is the user's enable state; only base-install
+    # addin manifests keep their shipped Enabled attribute.
+    content_enabled = content.enabled if content else None
+    if content is not None and mod_priority > 0:
+        content_enabled = None
+    candidates: list[ResourceCandidate] = []
+    for entry in entries:
+        if not entry.name:
+            continue
+        candidates.append(
+            ResourceCandidate(
+                name=entry.name,
+                container=container_text,
+                version=version,
+                offset=entry.offset,
+                stored_bytes=entry.stored_bytes,
+                unpacked_bytes=entry.unpacked_bytes,
+                layer=layer,
+                precedence=precedence,
+                content_uid=content.uid if content else None,
+                manifest_priority=content.priority if content else None,
+                content_enabled=content_enabled,
+                language=language,
+                content_module=content.uid if content else None,
+                extends_module=content.extended_module_uid if content else None,
+                mod_priority=mod_priority,
+            )
+        )
+    return candidates
+
+
 def _candidates_for_header(
     root_path: Path,
     header,
@@ -189,37 +243,106 @@ def _candidates_for_header(
     table = inspect_table(container, root_path, max_entries)
     if not table.supported:
         return []
-    relative = container.relative_to(root_path)
-    layer, precedence = layer_for(relative)
-    content = None
-    if layer == "addins":
-        parts = relative.parts
-        if len(parts) > 1:
-            content = addin_metadata.get(parts[1].lower())
-    language = detect_language(relative)
-    candidates: list[ResourceCandidate] = []
-    for entry in table.entries:
-        if not entry.name:
+    relative = container.relative_to(root_path).as_posix()
+    return _candidates_for_table(
+        header.path, relative, header.version, table.entries, addin_metadata
+    )
+
+
+def _loose_override_candidate(relative: str, size: int, mod_priority: int) -> ResourceCandidate:
+    return ResourceCandidate(
+        name=relative.rsplit("/", 1)[-1],
+        container=relative,
+        version=None,
+        offset=0,
+        stored_bytes=size,
+        unpacked_bytes=None,
+        layer="override",
+        precedence=400,
+        content_uid=None,
+        manifest_priority=None,
+        content_enabled=None,
+        language=detect_language(Path(relative)),
+        content_module=None,
+        extends_module=None,
+        mod_priority=mod_priority,
+        loose=True,
+    )
+
+
+def _append_loose_override_files(
+    index: dict[str, list[ResourceCandidate]],
+    root_path: Path,
+) -> None:
+    for directory, dirnames, filenames in os.walk(root_path):
+        dirnames.sort()
+        filenames.sort()
+        for filename in filenames:
+            path = Path(directory) / filename
+            try:
+                if not path.is_file():
+                    continue
+                relative = path.relative_to(root_path).as_posix()
+                if has_container_suffix(relative) or not is_loose_override_path(relative):
+                    continue
+                size = path.stat().st_size
+            except OSError:
+                continue
+            candidate = _loose_override_candidate(relative, size, 0)
+            index[candidate.name].append(candidate)
+
+
+def _overlay_addin_metadata(overlay: ContentOverlay) -> dict:
+    metadata: dict = {}
+    for key in sorted(overlay.files):
+        entry = overlay.files[key]
+        parts = key.split("/")
+        if len(parts) != 3 or parts[0] not in {"addins", "offers"} or parts[2] != "manifest.xml":
             continue
-        candidates.append(
-            ResourceCandidate(
-                name=entry.name,
-                container=header.path,
-                version=header.version,
-                offset=entry.offset,
-                stored_bytes=entry.stored_bytes,
-                unpacked_bytes=entry.unpacked_bytes,
-                layer=layer,
-                precedence=precedence,
-                content_uid=content.uid if content else None,
-                manifest_priority=content.priority if content else None,
-                content_enabled=content.enabled if content else None,
-                language=language,
-                content_module=content.uid if content else None,
-                extends_module=content.extended_module_uid if content else None,
-            )
-        )
-    return candidates
+        items, _ = parse_manifest(entry.physical)
+        for item in items:
+            if item.kind == "addin":
+                metadata[parts[1]] = item
+    return metadata
+
+
+def build_overlay_index(
+    overlay: ContentOverlay,
+    max_entries: int = 100_000,
+) -> dict[str, list[ResourceCandidate]]:
+    """Build the resource index over a merged MO2-style content overlay."""
+
+    index: dict[str, list[ResourceCandidate]] = defaultdict(list)
+    addin_metadata = _overlay_addin_metadata(overlay)
+    for key in sorted(overlay.files):
+        entry = overlay.files[key]
+        relative = entry.relative
+        if has_container_suffix(relative):
+            try:
+                table = inspect_table(entry.physical, None, max_entries)
+            except OSError:
+                continue
+            if not table.supported or not table.header.recognized:
+                continue
+            for candidate in _candidates_for_table(
+                relative,
+                relative,
+                table.header.version,
+                table.entries,
+                addin_metadata,
+                entry.priority,
+            ):
+                index[candidate.name].append(candidate)
+        elif is_loose_override_path(relative):
+            try:
+                size = entry.physical.stat().st_size
+            except OSError:
+                continue
+            candidate = _loose_override_candidate(relative, size, entry.priority)
+            index[candidate.name].append(candidate)
+    for candidates in index.values():
+        candidates.sort(key=candidate_order)
+    return dict(index)
 
 
 _INDEX_ROOT: Path | None = None
@@ -239,9 +362,7 @@ def _worker_index_headers(headers: list) -> list[ResourceCandidate]:
     candidates: list[ResourceCandidate] = []
     for header in headers:
         candidates.extend(
-            _candidates_for_header(
-                _INDEX_ROOT, header, _INDEX_ADDIN_METADATA, _INDEX_MAX_ENTRIES
-            )
+            _candidates_for_header(_INDEX_ROOT, header, _INDEX_ADDIN_METADATA, _INDEX_MAX_ENTRIES)
         )
     return candidates
 
@@ -258,12 +379,10 @@ def build_index(
 
     if workers <= 1 or len(headers) <= 1:
         for header in headers:
-            for candidate in _candidates_for_header(
-                root_path, header, addin_metadata, max_entries
-            ):
+            for candidate in _candidates_for_header(root_path, header, addin_metadata, max_entries):
                 index[candidate.name].append(candidate)
     else:
-        chunks = [headers[pos:pos + 32] for pos in range(0, len(headers), 32)]
+        chunks = [headers[pos : pos + 32] for pos in range(0, len(headers), 32)]
         worker_count = max(1, min(workers, len(chunks)))
         with ProcessPoolExecutor(
             max_workers=worker_count,
@@ -274,6 +393,7 @@ def build_index(
                 for candidate in candidates:
                     index[candidate.name].append(candidate)
 
+    _append_loose_override_files(index, root_path)
     for candidates in index.values():
         candidates.sort(key=candidate_order)
     return dict(index)
@@ -294,7 +414,9 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="report winners and how many resources collapse to one loadable candidate",
     )
-    parser.add_argument("--summary", action="store_true", help="show counts instead of all candidates")
+    parser.add_argument(
+        "--summary", action="store_true", help="show counts instead of all candidates"
+    )
     parser.add_argument("--pretty", action="store_true")
     parser.add_argument(
         "--workers",
@@ -306,9 +428,7 @@ def main(argv: list[str] | None = None) -> int:
     index = build_index(args.root, workers=args.workers)
     language = args.language.lower() if args.language else None
     if args.name:
-        candidates = resolve_candidates(
-            index.get(args.name, []), language, args.include_disabled
-        )
+        candidates = resolve_candidates(index.get(args.name, []), language, args.include_disabled)
         payload = {"name": args.name, "candidates": [asdict(item) for item in candidates]}
     elif args.resolve_summary:
         winners = Counter()
@@ -344,7 +464,10 @@ def main(argv: list[str] | None = None) -> int:
             if len(items) > 1
         )
         language_counts = Counter(
-            candidate.language for items in index.values() for candidate in items if candidate.language
+            candidate.language
+            for items in index.values()
+            for candidate in items
+            if candidate.language
         )
         module_counts = Counter(
             candidate.extends_module

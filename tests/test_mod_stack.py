@@ -13,6 +13,7 @@ from dao_port.mod_stack import (
     parse_modlist,
     resolve_mod_directory,
 )
+from dao_port.resource_manager import ResourceManager
 
 
 def test_parse_modlist_mo2_order_flags_and_ignored_rows() -> None:
@@ -163,6 +164,146 @@ def test_overlay_replaces_lower_layer_at_same_case_insensitive_path(tmp_path: Pa
     assert found.physical == file_path
     assert found.relative == "Packages/Core/Override/same.utc"
     assert len([key for key in overlay.files if key == "packages/core/override/same.utc"]) == 1
+
+
+def _erf(path: Path, entries: dict[str, bytes]) -> None:
+    names = list(entries)
+    table_size = 0x20 + 72 * len(names)
+    header = "ERF V2.0".encode("utf-16le")
+    header += len(names).to_bytes(4, "little") + (0x20).to_bytes(4, "little") + bytes(8)
+    table = b""
+    payload = b""
+    for name in names:
+        data = entries[name]
+        table += name.encode("utf-16le").ljust(64, b"\x00")
+        table += (table_size + len(payload)).to_bytes(4, "little")
+        table += len(data).to_bytes(4, "little")
+        payload += data
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(header + table + payload)
+
+
+def _make_overlay_fixture(root: Path) -> tuple[Path, Path]:
+    game = root / "game"
+    _erf(
+        game / "packages" / "core" / "data" / "base.erf",
+        {"shared.utc": b"base-shared", "only_base.utc": b"base"},
+    )
+    (game / "packages" / "core" / "override").mkdir(parents=True)
+    (game / "packages" / "core" / "override" / "base_loose.utc").write_bytes(b"base-loose")
+
+    instance = root / "mo2"
+    profile_dir = instance / "profiles" / "Default"
+    profile_dir.mkdir(parents=True)
+    (profile_dir / "modlist.txt").write_text("+TopMod\n+LowMod\n-DisabledMod\n", encoding="utf-8")
+    (instance / "ModOrganizer.ini").write_text(
+        "[General]\nselected_profile=Default\n", encoding="utf-8"
+    )
+    mods = instance / "mods"
+    for mod in ("TopMod", "LowMod", "DisabledMod"):
+        (mods / mod / "packages" / "core" / "override").mkdir(parents=True)
+    (mods / "TopMod" / "packages" / "core" / "override" / "shared.utc").write_bytes(b"top-loose")
+    (mods / "TopMod" / "packages" / "core" / "override" / "prio.utc").write_bytes(b"top-prio!")
+    (mods / "LowMod" / "packages" / "core" / "override" / "shared.utc").write_bytes(b"low")
+    (mods / "LowMod" / "packages" / "core" / "override" / "prio.utc").write_bytes(b"low-prio")
+    (mods / "LowMod" / "packages" / "core" / "override" / "sub").mkdir()
+    (mods / "LowMod" / "packages" / "core" / "override" / "sub" / "prio.utc").write_bytes(
+        b"low-sub"
+    )
+    (mods / "DisabledMod" / "packages" / "core" / "override" / "disabled.utc").write_bytes(b"off")
+    (mods / "TopMod" / "packages" / "core" / "override" / "overwrite.utc").write_bytes(b"top-ow")
+    (mods / "TopMod" / "Addins" / "mymod" / "manifest.xml").parent.mkdir(parents=True)
+    (mods / "TopMod" / "Addins" / "mymod" / "manifest.xml").write_text(
+        '<Manifest Type="AddIn"><AddInsList>'
+        '<AddInItem UID="MOD_UID" Name="MOD_UID" Priority="50" Enabled="0"/>'
+        "</AddInsList></Manifest>",
+        encoding="utf-8",
+    )
+    _erf(
+        mods / "TopMod" / "Addins" / "mymod" / "data" / "mymod.erf",
+        {"mod.gda": b"mod-payload"},
+    )
+    (instance / "overwrite" / "packages" / "core" / "override").mkdir(parents=True)
+    (instance / "overwrite" / "packages" / "core" / "override" / "overwrite.utc").write_bytes(
+        b"overwrite!"
+    )
+    (instance / "overwrite" / "packages" / "core" / "override" / "shared.utc").write_bytes(
+        b"overwrite-shared"
+    )
+    _erf(mods / "TopMod" / "packages" / "core" / "data" / "base.erf", {"top_shadowed.gda": b"x"})
+    return game, instance
+
+
+def test_base_manager_resolves_loose_override_file(tmp_path: Path) -> None:
+    game = tmp_path / "game"
+    _erf(game / "packages" / "core" / "data" / "base.erf", {"shared.utc": b"base-shared"})
+    override = game / "packages" / "core" / "override" / "Loose.UTC"
+    override.parent.mkdir(parents=True)
+    override.write_bytes(b"loose-payload")
+    manager = ResourceManager(game, use_cache=False)
+
+    resolution = manager.resolve("loose.utc")
+    assert resolution.winner is not None
+    assert resolution.winner.layer == "override"
+    assert resolution.winner.precedence == 400
+    assert resolution.winner.loose is True
+    assert resolution.winner.container == "packages/core/override/Loose.UTC"
+    assert manager.path("Loose.UTC") == override
+    assert manager.read("loose.utc") == b"loose-payload"
+    assert manager.list_extension("utc") == ["Loose.UTC", "shared.utc"]
+
+
+def test_mo2_overlay_priority_shadow_and_loose_override(tmp_path: Path) -> None:
+    game, instance = _make_overlay_fixture(tmp_path)
+    profile = load_mo2_instance(instance)
+    manager = ResourceManager(game, mod_profile=profile, use_cache=False)
+
+    shared = manager.resolve("shared.utc")
+    assert shared.winner is not None
+    assert shared.winner.container == "packages/core/override/shared.utc"
+    assert shared.winner.layer == "override"
+    assert shared.winner.loose is True
+    assert shared.winner.mod_priority == 3
+    assert manager.read("shared.utc") == b"overwrite-shared"
+
+    prio = manager.resolve("prio.utc")
+    assert prio.winner is not None
+    assert prio.winner.mod_priority == 2
+    assert manager.read("prio.utc") == b"top-prio!"
+    assert manager.resolve("disabled.utc").winner is None
+
+    # Same virtual path in a mod shadows the base container completely.
+    assert manager.resolve("shared.utc").winner is not None
+    assert manager.resolve("only_base.utc").winner is None
+    shadowed = manager.resolve("top_shadowed.gda")
+    assert shadowed.winner is not None
+    assert shadowed.winner.container == "packages/core/data/base.erf"
+    assert manager.read("top_shadowed.gda") == b"x"
+
+    # Base loose override still resolves and sorts below mods on a same-name tie.
+    base_loose = manager.resolve("base_loose.utc")
+    assert base_loose.winner is not None
+    assert base_loose.winner.mod_priority == 0
+    assert manager.read("base_loose.utc") == b"base-loose"
+
+    # Mod addin manifests supply priority/uid but the modlist row owns Enabled.
+    mod = manager.resolve("mod.gda")
+    assert mod.winner is not None
+    assert mod.winner.container == "Addins/mymod/data/mymod.erf"
+    assert mod.winner.content_uid == "MOD_UID"
+    assert mod.winner.manifest_priority == 50
+    assert mod.winner.content_enabled is None
+    assert manager.read("mod.gda") == b"mod-payload"
+
+
+def test_overlay_profile_requires_explicit_or_selected_profile(tmp_path: Path) -> None:
+    _game, instance = _make_overlay_fixture(tmp_path)
+    (instance / "profiles" / "Default" / "modlist.txt").unlink()
+    (instance / "ModOrganizer.ini").write_text("[General]\nselected_profile=\n", encoding="utf-8")
+    with pytest.raises(ValueError):
+        load_mo2_instance(instance)
+    with pytest.raises(FileNotFoundError):
+        load_mo2_instance(instance, profile="Default")
 
 
 def test_overlay_skips_missing_mod_directories_and_helpers() -> None:

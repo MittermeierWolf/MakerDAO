@@ -88,6 +88,20 @@ PYTHONPATH=src python3 -m dao_port.area_scene \
 PYTHONPATH=src python3 -m dao_port.resource_manager \
   "<root>" --addin dao_prc_cp_1 --resolve ace_arch01_0.phy --read --pretty
 
+# MO2-style profile: enabled mods + overwrite are merged over the read-only install.
+PYTHONPATH=src python3 -m dao_port.resource_manager "<root>" \
+  --mo2-instance /path/to/mo2 --profile Default \
+  --resolve shared_override.utc --read --pretty
+
+native/build/dao-resource-manager "<root>" \
+  --mo2-instance /path/to/mo2 --profile Default \
+  --resolve shared_override.utc --read
+
+# Explicit mods/modlist/overwrite without ModOrganizer.ini
+native/build/dao-resource-manager "<root>" \
+  --mods /path/to/mods --modlist /path/to/profiles/Default/modlist.txt \
+  --overwrite /path/to/overwrite --resolve modded_gui.gda --read
+
 PYTHONPATH=src python3 -m dao_port.runtime \
   "<root>" --area lak100d --area den510c -v
 
@@ -137,7 +151,13 @@ executing the target. `phy_scene` reads the models' `.phy`,
 area. `resource_manager` is the
 runtime-facing lookup: it applies layer, `Priority`, language, `Enabled`, and Addin
 scope, and reads the winning payload into memory. Use `-v` to see each blob,
-resolved container, and geometry count.
+resolved container, and geometry count. `--mo2-instance <dir> [--profile <name>]`
+or `--mods/--modlist/--overwrite` enable the MO2-style overlay: enabled mods by
+`modlist.txt` priority and the overwrite folder shadow the base install at
+case-insensitive relative paths, loose files under an `override` directory
+resolve as layer `override`, and mod addin manifests supply `UID`/`Priority`
+while the modlist row owns `Enabled`. The parity check `mod_stack` runs both
+implementations against a synthetic MO2 fixture.
 
 The graphics formats and the renderer have their own native tools, each
 with a `compare_*.py` that checks the digest against the Python oracle:

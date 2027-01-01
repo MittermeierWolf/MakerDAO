@@ -22,6 +22,7 @@ import logging
 import sys
 from pathlib import Path
 
+from dao_port.mod_stack import load_mo2_instance, load_modlist_profile
 from dao_port.resource_manager import ResourceManager, ResourceManagerError
 
 
@@ -89,9 +90,26 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--addin", action="append", default=None, help="active addin")
     parser.add_argument("--include-disabled", action="store_true")
     parser.add_argument("--max-entries", type=int, default=100_000)
+    parser.add_argument("--mo2-instance", type=Path)
+    parser.add_argument("--profile")
+    parser.add_argument("--mods", type=Path)
+    parser.add_argument("--modlist", type=Path)
+    parser.add_argument("--overwrite", type=Path)
     parser.add_argument("-v", "--verbose", action="store_true")
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.WARNING)
+
+    mod_profile = None
+    if args.mo2_instance:
+        if args.mods or args.modlist:
+            parser.error("--mo2-instance cannot be combined with --mods/--modlist")
+        mod_profile = load_mo2_instance(args.mo2_instance, args.profile)
+    elif args.mods or args.modlist:
+        if not (args.mods and args.modlist):
+            parser.error("--mods and --modlist must be used together")
+        mod_profile = load_modlist_profile(args.mods, args.modlist, args.overwrite)
+    elif args.profile or args.overwrite:
+        parser.error("--profile/--overwrite require --mo2-instance or --mods/--modlist")
 
     manager = ResourceManager(
         args.root,
@@ -100,6 +118,7 @@ def main(argv: list[str] | None = None) -> int:
         active_addins=args.addin,
         max_entries=args.max_entries,
         use_cache=False,
+        mod_profile=mod_profile,
     )
 
     if args.list_ext:

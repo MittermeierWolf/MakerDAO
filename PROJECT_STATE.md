@@ -1213,6 +1213,17 @@ Dwarf warrior screenshots show all five origins with recognizable greyed
 artwork. ctest 56/56, pytest 529/20 skipped. Details in
 `docs/native/phase-176-origin-icon-fallback.md`.
 
+Mod support (phase 177, started): MO2-style profile parsing (`modlist.txt`
+priority, `ModOrganizer.ini` paths/profile, overwrite) and a read-only content
+overlay merge base + enabled mods + overwrite at case-insensitive paths in both
+languages; loose `override` files and mod addin manifests resolve through the
+overlay index (`mod_priority`/`loose` candidate fields), CLI flags on
+`dao-resource-manager`, and parity check `mod_stack` (27/27 synthetic fixture;
+real-install `resource_manager` parity 39849/39849). Not yet wired into the
+viewer/runtime; renderer/shadowmap files are owned by another active agent.
+Details `docs/native/phase-177-mo2-mod-profile-and-overlay.md` and
+`docs/reverse-engineering/phase-177-content-aliases-and-override-folders.md`.
+
 ## Next Move
 
 1. Real combat follow-up (phases 94/95 targeting, hover glow, 1-point contact,
@@ -1255,6 +1266,12 @@ artwork. ctest 56/56, pytest 529/20 skipped. Details in
    resolve the 84 remaining ambience placements (`amb_podsquish_em`,
    `amb_rootcreak`, …), and add cones/occlusion/pitch/loop points plus
    UI/combat/menu sound events (`gui.fsb`, weapon/impact events).
+6. MO2-style mod support (phase 177 core done): next wire the parsed profile
+   into `RuntimeConfig` and the viewer/`dao-game` launch options (coordinate
+   with the shadowmap agent editing `native/tools/dao-area-view.cpp`), add
+   `DAO_DOCUMENTS` user override/`AddIns`/`Offers` paths and `AddIns.xml` user
+   state, per-path/mod-name conflict reporting, dazip unpacking, and reuse a
+   cached base index for overlay builds.
 
 Also update the README whenever features/controls change; keep this file short
 and point to phase docs for detail.

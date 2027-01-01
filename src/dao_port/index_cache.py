@@ -28,7 +28,7 @@ from .resource_index import ResourceCandidate, build_index
 
 logger = logging.getLogger(__name__)
 
-CACHE_VERSION = 1
+CACHE_VERSION = 2
 CACHE_PREFIX = "index-"
 CACHE_SUFFIX = ".json.gz"
 KEEP_CACHES = 3
@@ -85,22 +85,26 @@ def _encode(index: dict[str, list[ResourceCandidate]]) -> dict[str, object]:
                 slot = len(names)
                 containers[candidate.container] = slot
                 names.append(candidate.container)
-            rows.append([
-                name,
-                slot,
-                candidate.version,
-                candidate.offset,
-                candidate.stored_bytes,
-                candidate.unpacked_bytes,
-                candidate.layer,
-                candidate.precedence,
-                candidate.content_uid,
-                candidate.manifest_priority,
-                candidate.content_enabled,
-                candidate.language,
-                candidate.content_module,
-                candidate.extends_module,
-            ])
+            rows.append(
+                [
+                    name,
+                    slot,
+                    candidate.version,
+                    candidate.offset,
+                    candidate.stored_bytes,
+                    candidate.unpacked_bytes,
+                    candidate.layer,
+                    candidate.precedence,
+                    candidate.content_uid,
+                    candidate.manifest_priority,
+                    candidate.content_enabled,
+                    candidate.language,
+                    candidate.content_module,
+                    candidate.extends_module,
+                    candidate.mod_priority,
+                    candidate.loose,
+                ]
+            )
     return {"version": CACHE_VERSION, "containers": names, "rows": rows}
 
 
@@ -113,7 +117,7 @@ def _decode(payload: dict[str, object]) -> dict[str, list[ResourceCandidate]]:
         raise IndexCacheError("cache is missing the container table or the rows")
     index: dict[str, list[ResourceCandidate]] = {}
     for row in rows:
-        if not isinstance(row, list) or len(row) != 14:
+        if not isinstance(row, list) or len(row) != 16:
             raise IndexCacheError("cache row has an unexpected shape")
         (
             name,
@@ -130,6 +134,8 @@ def _decode(payload: dict[str, object]) -> dict[str, list[ResourceCandidate]]:
             language,
             content_module,
             extends_module,
+            mod_priority,
+            loose,
         ) = row
         candidate = ResourceCandidate(
             name=str(name),
@@ -146,6 +152,8 @@ def _decode(payload: dict[str, object]) -> dict[str, list[ResourceCandidate]]:
             language=language,
             content_module=content_module,
             extends_module=extends_module,
+            mod_priority=int(mod_priority),
+            loose=bool(loose),
         )
         index.setdefault(candidate.name, []).append(candidate)
     return index
@@ -201,7 +209,9 @@ def load_index(
     if not use_cache:
         started = perf_counter()
         index = build_index(root_path, max_entries)
-        logger.info("resource index built in %.2f s (%d names)", perf_counter() - started, len(index))
+        logger.info(
+            "resource index built in %.2f s (%d names)", perf_counter() - started, len(index)
+        )
         return index, "built"
 
     directory = Path(cache_dir).expanduser() if cache_dir else default_cache_dir()

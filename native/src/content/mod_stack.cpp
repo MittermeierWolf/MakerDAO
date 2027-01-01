@@ -116,14 +116,14 @@ namespace fs = std::filesystem;
       continue;
     }
     if (line.front() == '[' && line.back() == ']') {
-      section = lower_ascii(trim(std::string_view(line).substr(1, line.size() - 2)));
+      section = ascii_lower(trim(std::string_view(line).substr(1, line.size() - 2)));
       continue;
     }
     const auto equals = line.find('=');
     if (equals == std::string::npos) {
       continue;
     }
-    const auto key = lower_ascii(trim(std::string_view(line).substr(0, equals)));
+    const auto key = ascii_lower(trim(std::string_view(line).substr(0, equals)));
     const auto value = trim(std::string_view(line).substr(equals + 1));
     settings[{section, key}] = value;
   }
@@ -144,7 +144,7 @@ namespace fs = std::filesystem;
 
 }  // namespace
 
-std::string lower_ascii(std::string value) {
+std::string ascii_lower(std::string value) {
   std::transform(value.begin(), value.end(), value.begin(), [](unsigned char character) {
     return static_cast<char>(std::tolower(character));
   });
@@ -199,7 +199,7 @@ std::vector<ModEntry> parse_modlist(std::string_view text) {
     if (name.empty()) {
       continue;
     }
-    const auto lowered = lower_ascii(name);
+    const auto lowered = ascii_lower(name);
     if (ends_with(lowered, "_separator") || lowered == "overwrite") {
       continue;
     }
@@ -232,7 +232,7 @@ std::optional<fs::path> resolve_mod_directory(const fs::path& mods_directory,
   if (!fs::is_directory(mods_directory, error)) {
     return std::nullopt;
   }
-  const auto wanted = lower_ascii(std::string(name));
+  const auto wanted = ascii_lower(std::string(name));
   std::vector<fs::path> matches;
   for (fs::directory_iterator iterator(mods_directory, error), end; iterator != end;
        iterator.increment(error)) {
@@ -241,7 +241,7 @@ std::optional<fs::path> resolve_mod_directory(const fs::path& mods_directory,
       continue;
     }
     const auto& child = iterator->path();
-    if (fs::is_directory(child, error) && lower_ascii(child.filename().string()) == wanted) {
+    if (fs::is_directory(child, error) && ascii_lower(child.filename().string()) == wanted) {
       matches.push_back(child);
     }
   }

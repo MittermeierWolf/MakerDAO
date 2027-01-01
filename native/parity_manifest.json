@@ -450,6 +450,22 @@
       "timeout": 300
     },
     {
+      "name": "mod_stack",
+      "reader": "MO2-style mod profile and resource overlay resolution",
+      "mode": "harness",
+      "oracle": "compare_mod_stack.py",
+      "native": "dao-resource-manager",
+      "command": [
+        "--native",
+        "{native_dir}/dao-resource-manager"
+      ],
+      "sample": "synthetic base install + portable MO2 profile with two enabled mods, one disabled mod, overwrite folder, shadowed container and mod addin",
+      "digest": "none (exact R/C/B/E/L/N line streams compared)",
+      "counts": "27 resolution/candidate/payload/listing rows",
+      "order": "query order; exact stdout sequence",
+      "timeout": 120
+    },
+    {
       "name": "model",
       "reader": "MMH hierarchy + mesh render model",
       "mode": "harness",

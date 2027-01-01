@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <map>
+#include <memory>
 #include <optional>
 #include <set>
 #include <stdexcept>
@@ -11,6 +12,8 @@
 #include <string_view>
 #include <vector>
 
+#include "dao/content/content_overlay.hpp"
+#include "dao/content/mod_stack.hpp"
 #include "dao/content/resource_index.hpp"
 
 namespace dao::content {
@@ -55,13 +58,17 @@ class ResourceManager {
                   const std::map<std::string, std::vector<ResourceCandidate>>& index,
                   ResourceManagerOptions options = {});
 
+  /// Build the index and resolve sources through an MO2-style mod profile.
+  ResourceManager(std::filesystem::path root, const ModProfile& profile,
+                  ResourceManagerOptions options = {});
+
   [[nodiscard]] const std::filesystem::path& root() const noexcept { return root_; }
   [[nodiscard]] const ResourceManagerOptions& options() const noexcept { return options_; }
   [[nodiscard]] std::size_t name_count() const noexcept { return index_.size(); }
 
   /// Normalized index of the manager, usable as a shared area collision index.
-  [[nodiscard]] const std::map<std::string, std::vector<ResourceCandidate>>& index() const
-      noexcept {
+  [[nodiscard]] const std::map<std::string, std::vector<ResourceCandidate>>& index()
+      const noexcept {
     return index_;
   }
 
@@ -93,10 +100,12 @@ class ResourceManager {
  private:
   void normalize(const std::map<std::string, std::vector<ResourceCandidate>>& index);
   [[nodiscard]] bool in_scope(const ResourceCandidate& candidate) const;
+  [[nodiscard]] std::filesystem::path physical_path(const ResourceCandidate& candidate) const;
 
   std::filesystem::path root_;
   ResourceManagerOptions options_;
   std::map<std::string, std::vector<ResourceCandidate>> index_;
+  std::shared_ptr<const ContentOverlay> overlay_;
 };
 
 /// Addin directory name of a container path (``Addins/<name>/...``), lowered,

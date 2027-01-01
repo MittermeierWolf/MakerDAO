@@ -9,7 +9,7 @@
 namespace dao::content {
 
 /// Lower-case ASCII letters only; resource keys in the port use this folding.
-[[nodiscard]] std::string lower_ascii(std::string value);
+[[nodiscard]] std::string ascii_lower(std::string value);
 
 /// One regular row of an MO2 ``modlist.txt``.
 struct ModEntry {

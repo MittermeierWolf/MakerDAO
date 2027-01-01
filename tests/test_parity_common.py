@@ -39,7 +39,9 @@ def test_compare_keyed_flags_missing_and_extra_rows() -> None:
 
 def test_compare_sequences_flags_order_and_missing_line() -> None:
     totals = compare_sequences(
-        "ordered", ["one", "two", "three"], ["one", "three", "two"],
+        "ordered",
+        ["one", "two", "three"],
+        ["one", "three", "two"],
         detail_stream=sys.stderr,
     )
     assert totals.oracle == totals.native == 3
@@ -65,12 +67,20 @@ def test_manifest_covers_every_compare_script() -> None:
     entries = manifest["checks"]
     names = [entry["name"] for entry in entries]
     assert len(names) == len(set(names)) == len(comparisons)
-    assert {entry["oracle"] for entry in entries} == {
-        name for name in comparisons
-    }
+    assert {entry["oracle"] for entry in entries} == {name for name in comparisons}
     for entry in entries:
-        for key in ("name", "reader", "mode", "oracle", "native", "sample", "digest",
-                    "counts", "order", "timeout"):
+        for key in (
+            "name",
+            "reader",
+            "mode",
+            "oracle",
+            "native",
+            "sample",
+            "digest",
+            "counts",
+            "order",
+            "timeout",
+        ):
             assert key in entry, f"{entry['name']}: missing {key}"
         assert entry["mode"] in {"harness", "paired"}
         if entry["mode"] == "harness":
@@ -97,5 +107,5 @@ def test_parity_runner_lists_checks() -> None:
         check=True,
     )
     lines = completed.stdout.strip().splitlines()
-    assert len(lines) == 47
+    assert len(lines) == 48
     assert any(line.startswith("gff3_hash\t") for line in lines)

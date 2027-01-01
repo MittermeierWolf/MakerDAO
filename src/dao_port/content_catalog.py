@@ -136,17 +136,25 @@ def _local_name(tag: str) -> str:
     return tag.rsplit("}", 1)[-1]
 
 
-def _int_attr(value: str | None, path: Path, name: str, diagnostics: list[CatalogDiagnostic]) -> int | None:
+def _int_attr(
+    value: str | None, path: Path, name: str, diagnostics: list[CatalogDiagnostic]
+) -> int | None:
     if value in (None, ""):
         return None
     try:
         return int(value, 10)
     except ValueError:
-        diagnostics.append(CatalogDiagnostic("warning", f"invalid integer attribute {name!r}: {value!r}", str(path)))
+        diagnostics.append(
+            CatalogDiagnostic(
+                "warning", f"invalid integer attribute {name!r}: {value!r}", str(path)
+            )
+        )
         return None
 
 
-def _bool_attr(value: str | None, path: Path, name: str, diagnostics: list[CatalogDiagnostic]) -> bool | None:
+def _bool_attr(
+    value: str | None, path: Path, name: str, diagnostics: list[CatalogDiagnostic]
+) -> bool | None:
     if value in (None, ""):
         return None
     normalized = value.strip().lower()
@@ -154,7 +162,9 @@ def _bool_attr(value: str | None, path: Path, name: str, diagnostics: list[Catal
         return True
     if normalized in {"0", "false", "no"}:
         return False
-    diagnostics.append(CatalogDiagnostic("warning", f"invalid boolean attribute {name!r}: {value!r}", str(path)))
+    diagnostics.append(
+        CatalogDiagnostic("warning", f"invalid boolean attribute {name!r}: {value!r}", str(path))
+    )
     return None
 
 
@@ -200,7 +210,9 @@ def _iter_manifest_items(path: Path, diagnostics: list[CatalogDiagnostic]) -> It
     try:
         root = ET.parse(path).getroot()
     except (ET.ParseError, OSError) as exc:
-        diagnostics.append(CatalogDiagnostic("error", f"could not parse manifest: {exc}", str(path)))
+        diagnostics.append(
+            CatalogDiagnostic("error", f"could not parse manifest: {exc}", str(path))
+        )
         return
 
     root_type = root.attrib.get("Type", "").lower()
@@ -214,9 +226,15 @@ def _iter_manifest_items(path: Path, diagnostics: list[CatalogDiagnostic]) -> It
         uid = attrs.get("UID", "").strip()
         name = attrs.get("Name", "").strip()
         if not uid and not name:
-            diagnostics.append(CatalogDiagnostic("warning", "item has neither UID nor Name", str(path)))
+            diagnostics.append(
+                CatalogDiagnostic("warning", "item has neither UID nor Name", str(path))
+            )
         if root_type and local != expected:
-            diagnostics.append(CatalogDiagnostic("warning", f"{local} found in {root_type} manifest", str(path), uid or None))
+            diagnostics.append(
+                CatalogDiagnostic(
+                    "warning", f"{local} found in {root_type} manifest", str(path), uid or None
+                )
+            )
         extended = attrs.get("ExtendedModuleUID")
         dependencies = (extended.strip(),) if extended and extended.strip() else ()
         yield ContentItem(
@@ -228,7 +246,9 @@ def _iter_manifest_items(path: Path, diagnostics: list[CatalogDiagnostic]) -> It
             priority=_int_attr(attrs.get("Priority"), path, "Priority", diagnostics),
             enabled=_bool_attr(attrs.get("Enabled"), path, "Enabled", diagnostics),
             state=_int_attr(attrs.get("State"), path, "State", diagnostics),
-            requires_authorization=_bool_attr(attrs.get("RequiresAuthorization"), path, "RequiresAuthorization", diagnostics),
+            requires_authorization=_bool_attr(
+                attrs.get("RequiresAuthorization"), path, "RequiresAuthorization", diagnostics
+            ),
             presentation=_int_attr(attrs.get("Presentation"), path, "Presentation", diagnostics),
             format=_int_attr(attrs.get("Format"), path, "Format", diagnostics),
             bioware=_bool_attr(attrs.get("BioWare"), path, "BioWare", diagnostics),
@@ -250,37 +270,73 @@ def _manifest_paths(root: Path) -> Iterable[Path]:
             yield from sorted(directory.glob("*/manifest.xml"))
 
 
+def parse_manifest(path: str | Path) -> tuple[list[ContentItem], list[CatalogDiagnostic]]:
+    """Parse one manifest file into its items and diagnostics."""
+
+    diagnostics: list[CatalogDiagnostic] = []
+    manifest_path = Path(path)
+    items = list(_iter_manifest_items(manifest_path, diagnostics))
+    return items, diagnostics
+
+
 def load_catalog(root: str | Path) -> ContentCatalog:
     root_path = Path(root).expanduser().resolve()
     diagnostics: list[CatalogDiagnostic] = []
     if not root_path.is_dir():
-        diagnostics.append(CatalogDiagnostic("error", "installation root does not exist or is not a directory", str(root_path)))
+        diagnostics.append(
+            CatalogDiagnostic(
+                "error", "installation root does not exist or is not a directory", str(root_path)
+            )
+        )
         return ContentCatalog(str(root_path), [], diagnostics)
 
     paths = list(_manifest_paths(root_path))
     if not paths:
-        diagnostics.append(CatalogDiagnostic("warning", "no Addins/*/manifest.xml or Offers/*/manifest.xml files found", str(root_path)))
+        diagnostics.append(
+            CatalogDiagnostic(
+                "warning",
+                "no Addins/*/manifest.xml or Offers/*/manifest.xml files found",
+                str(root_path),
+            )
+        )
     items = [item for path in paths for item in _iter_manifest_items(path, diagnostics)]
     known_ids = {item.effective_id for item in items}
     for item in items:
         for dependency in item.dependencies:
             if dependency not in known_ids and dependency != "Single Player":
-                diagnostics.append(CatalogDiagnostic("info", f"unknown module dependency: {dependency}", item.manifest, item.effective_id))
+                diagnostics.append(
+                    CatalogDiagnostic(
+                        "info",
+                        f"unknown module dependency: {dependency}",
+                        item.manifest,
+                        item.effective_id,
+                    )
+                )
     return ContentCatalog(str(root_path), items, diagnostics)
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Catalog Dragon Age Origins Addins and Offers manifests")
+    parser = argparse.ArgumentParser(
+        description="Catalog Dragon Age Origins Addins and Offers manifests"
+    )
     parser.add_argument("root", type=Path, help="game installation root")
-    parser.add_argument("--enabled-only", action="store_true", help="include only items explicitly marked Enabled=1")
+    parser.add_argument(
+        "--enabled-only", action="store_true", help="include only items explicitly marked Enabled=1"
+    )
     parser.add_argument("--pretty", action="store_true", help="pretty-print JSON")
     args = parser.parse_args(argv)
     catalog = load_catalog(args.root)
-    payload = catalog.to_dict() if not args.enabled_only else {
-        **catalog.to_dict(),
-        "items": [asdict(item) for item in catalog.dependency_order(enabled_only=True)],
-    }
-    print(json.dumps(payload, ensure_ascii=False, indent=2 if args.pretty else None, sort_keys=True))
+    payload = (
+        catalog.to_dict()
+        if not args.enabled_only
+        else {
+            **catalog.to_dict(),
+            "items": [asdict(item) for item in catalog.dependency_order(enabled_only=True)],
+        }
+    )
+    print(
+        json.dumps(payload, ensure_ascii=False, indent=2 if args.pretty else None, sort_keys=True)
+    )
     return 1 if any(d.severity == "error" for d in catalog.diagnostics) else 0
 
 
