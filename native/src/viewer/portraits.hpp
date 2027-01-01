@@ -20,10 +20,11 @@ struct HeadPortraitOptions {
   std::uint8_t background_rgb[3] = {126, 126, 126};
 };
 
-[[nodiscard]] bool render_head_portrait(const std::vector<dao::render::MeshData>& meshes,
-                                        const std::vector<dao::render::DrawItem>& items, int size,
-                                        std::vector<std::uint8_t>& out_rgba,
-                                        const HeadPortraitOptions& options = {});
+[[nodiscard]] bool render_head_portrait(
+    const std::vector<dao::render::MeshData>& meshes,
+    const std::vector<dao::render::DrawItem>& items, int size,
+    std::vector<std::uint8_t>& out_rgba, const HeadPortraitOptions& options = {},
+    const std::vector<dao::render::Mat4>* palette = nullptr);
 
 /// Provisional 20-entry muted palette for the retail Portrait "Background"
 /// slider (1..20); index 1 is the neutral grey of the baked portrait disk.

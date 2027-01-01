@@ -2613,8 +2613,17 @@ int main(int argc, char** argv) {
       portrait_options.background_rgb[1] = background[1];
       portrait_options.background_rgb[2] = background[2];
       std::vector<std::uint8_t> portrait;
-      if (dao::viewer::render_head_portrait(chargen_body->live, chargen_body->items, 128,
-                                            portrait, portrait_options)) {
+      std::vector<dao::render::Mat4> expression_palette;
+      dao::world::Animation expression_clip;
+      if (chargen_body->has_skeleton &&
+          dao::viewer::load_portrait_expression_clip(*chargen_portrait_manager, gender == 2,
+                                                     expression_clip)) {
+        expression_palette = dao::viewer::clip_skin_palette(
+            chargen_body->skeleton, expression_clip, portrait_settings.expression);
+      }
+      if (dao::viewer::render_head_portrait(
+              chargen_body->live, chargen_body->items, 128, portrait, portrait_options,
+              expression_palette.empty() ? nullptr : &expression_palette)) {
         chargen_menu.set_portrait(std::move(portrait), 128, 128);
       } else {
         chargen_menu.set_portrait({}, 0, 0);

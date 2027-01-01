@@ -522,4 +522,14 @@ bool build_player_body(PlayerBody& body, const ResourceManager& manager,
 /// body built for a menu preview; returns true when the clip is available.
 [[nodiscard]] bool load_player_idle_clip(const ResourceManager& manager, PlayerBody& body);
 
+/// Load the retail portrait expression clip (``default.hm_exp.ani`` male,
+/// ``default.hf_exp.ani`` female; anim_base ids 0x2a5/0x2a6).
+[[nodiscard]] bool load_portrait_expression_clip(const ResourceManager& manager, bool female,
+                                                 dao::world::Animation& out);
+
+/// Sample a whole-body clip into a per-bone skinning palette at ``time``
+/// (same matrix layout as PlayerBody::palette; model space).
+[[nodiscard]] std::vector<dao::render::Mat4> clip_skin_palette(
+    const dao::world::Skeleton& skeleton, const dao::world::Animation& animation, double time);
+
 }  // namespace dao::viewer

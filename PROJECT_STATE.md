@@ -1029,6 +1029,21 @@ bodies (lit preview pixels 29,674 / 30,260 / 41,150; vision-intact torso, arms,
 hips, legs, boots), male default unchanged; ctest 56/56, pytest 529/20 skipped.
 Details in `docs/native/phase-163-female-chargen-preview-fix.md`.
 
+## Phase 164 — Portrait Expression slider animated
+
+`load_portrait_expression_clip` resolves the retail gender clip
+(`default.hm_exp.ani` / `default.hf_exp.ani`, anim_base 0x2a5/0x2a6) and
+`clip_skin_palette` samples it into a skinning palette at
+`portrait_settings.expression`; `render_head_portrait` accepts an optional pose
+palette (skinned bounds/forward + item palette). `dao-game` and
+`dao-chargen-shot` re-render the 128px circular portrait with the posed head as
+Expression scrubs, while the live body idle animation is unaffected. Verified
+expression 0 vs 0.1333 differs in 6,202 portrait pixels (max delta 159) with an
+intact face and visible brow/eye/head expression change; new shot
+`appearance_portrait_expression`; ctest 56/56, pytest 529/20 skipped. Details in
+`docs/native/phase-164-chargen-portrait-expression.md` and
+`docs/reverse-engineering/phase-164-portrait-expression.md`.
+
 ## Next Move
 
 1. Real combat follow-up (phases 94/95 targeting, hover glow, 1-point contact,

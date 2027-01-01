@@ -419,3 +419,8 @@ portrait separately. `dao-chargen-shot` supports `DAO_CHARGEN_PREVIEW_YAW` and
 
 `DAO_CHARGEN_FEMALE_PROBE=1` in `dao-chargen-shot` captures the female
 human/elf/dwarf race-select previews before restoring the default male flow.
+
+The Portrait Expression slider scrubs the retail `portrait_exp_m/f`
+(`default.hm_exp.ani`/`default.hf_exp.ani`) clip into the circular 128px
+portrait via `clip_skin_palette`; `dao-chargen-shot` now captures
+`appearance_portrait_expression` at the slider maximum.

@@ -318,4 +318,61 @@ bool load_player_idle_clip(const ResourceManager& manager, PlayerBody& body) {
   }
 }
 
+bool load_portrait_expression_clip(const ResourceManager& manager, bool female,
+                                   dao::world::Animation& out) {
+  const char* name = female ? "default.hf_exp.ani" : "default.hm_exp.ani";
+  const auto resolution = manager.resolve(name);
+  if (resolution.missing()) {
+    return false;
+  }
+  try {
+    out = dao::world::parse_ani(
+        dao::content::read_entry_payload(manager.root() / resolution.winner->container,
+                                         resolution.winner->name),
+        name);
+    return true;
+  } catch (const std::exception&) {
+    return false;
+  }
+}
+
+std::vector<dao::render::Mat4> clip_skin_palette(const dao::world::Skeleton& skeleton,
+                                                 const dao::world::Animation& animation,
+                                                 double time) {
+  std::vector<dao::render::Mat4> palette;
+  if (skeleton.nodes.empty()) {
+    return palette;
+  }
+  const auto nodes = dao::world::bind_channel_nodes(animation, skeleton);
+  std::vector<dao::physics::Pose> local;
+  std::vector<dao::physics::Pose> world;
+  std::vector<dao::physics::Pose> skin;
+  dao::world::sample_poses_into(animation, skeleton, time, nodes, local);
+  dao::world::node_world_poses_into(skeleton, local, world);
+  dao::world::skin_matrices_into(skeleton, world, skin);
+  palette.resize(skin.size());
+  for (std::size_t index = 0; index < skin.size(); ++index) {
+    const auto& pose = skin[index];
+    auto& matrix = palette[index];
+    matrix = dao::render::Mat4{};
+    matrix.m[0] = static_cast<float>(pose[0]);
+    matrix.m[4] = static_cast<float>(pose[1]);
+    matrix.m[8] = static_cast<float>(pose[2]);
+    matrix.m[12] = static_cast<float>(pose[9]);
+    matrix.m[1] = static_cast<float>(pose[3]);
+    matrix.m[5] = static_cast<float>(pose[4]);
+    matrix.m[9] = static_cast<float>(pose[5]);
+    matrix.m[13] = static_cast<float>(pose[10]);
+    matrix.m[2] = static_cast<float>(pose[6]);
+    matrix.m[6] = static_cast<float>(pose[7]);
+    matrix.m[10] = static_cast<float>(pose[8]);
+    matrix.m[14] = static_cast<float>(pose[11]);
+    matrix.m[3] = 0.0F;
+    matrix.m[7] = 0.0F;
+    matrix.m[11] = 0.0F;
+    matrix.m[15] = 1.0F;
+  }
+  return palette;
+}
+
 }  // namespace dao::viewer

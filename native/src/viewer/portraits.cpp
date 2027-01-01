@@ -56,7 +56,8 @@ std::array<std::uint8_t, 3> portrait_background_color(int index) {
 bool render_head_portrait(const std::vector<dao::render::MeshData>& meshes,
                           const std::vector<dao::render::DrawItem>& items, int size,
                           std::vector<std::uint8_t>& out_rgba,
-                          const HeadPortraitOptions& options) {
+                          const HeadPortraitOptions& options,
+                          const std::vector<dao::render::Mat4>* palette) {
   if (size <= 0 || meshes.size() != items.size()) {
     return false;
   }
@@ -95,25 +96,47 @@ bool render_head_portrait(const std::vector<dao::render::MeshData>& meshes,
     const bool face = is_face_material(names[head]);
     const bool eye = is_eye_material(names[head]);
     for (const auto& vertex : mesh.vertices) {
-      minimum[0] = std::min(minimum[0], vertex.px);
-      minimum[1] = std::min(minimum[1], vertex.py);
-      minimum[2] = std::min(minimum[2], vertex.pz);
-      maximum[0] = std::max(maximum[0], vertex.px);
-      maximum[1] = std::max(maximum[1], vertex.py);
-      maximum[2] = std::max(maximum[2], vertex.pz);
+      float px = vertex.px;
+      float py = vertex.py;
+      float pz = vertex.pz;
+      if (palette != nullptr && !palette->empty()) {
+        float sx = 0.0F, sy = 0.0F, sz = 0.0F, total = 0.0F;
+        for (int influence = 0; influence < 4; ++influence) {
+          const float weight = vertex.weights[influence];
+          if (weight == 0.0F || vertex.bones[influence] >= palette->size()) {
+            continue;
+          }
+          const Mat4& bone = (*palette)[vertex.bones[influence]];
+          sx += weight * (bone.m[0] * px + bone.m[4] * py + bone.m[8] * pz + bone.m[12]);
+          sy += weight * (bone.m[1] * px + bone.m[5] * py + bone.m[9] * pz + bone.m[13]);
+          sz += weight * (bone.m[2] * px + bone.m[6] * py + bone.m[10] * pz + bone.m[14]);
+          total += weight;
+        }
+        if (total > 1.0e-4F) {
+          px = sx;
+          py = sy;
+          pz = sz;
+        }
+      }
+      minimum[0] = std::min(minimum[0], px);
+      minimum[1] = std::min(minimum[1], py);
+      minimum[2] = std::min(minimum[2], pz);
+      maximum[0] = std::max(maximum[0], px);
+      maximum[1] = std::max(maximum[1], py);
+      maximum[2] = std::max(maximum[2], pz);
       if (face) {
-        face_min[0] = std::min(face_min[0], static_cast<double>(vertex.px));
-        face_min[1] = std::min(face_min[1], static_cast<double>(vertex.py));
-        face_min[2] = std::min(face_min[2], static_cast<double>(vertex.pz));
-        face_max[0] = std::max(face_max[0], static_cast<double>(vertex.px));
-        face_max[1] = std::max(face_max[1], static_cast<double>(vertex.py));
-        face_max[2] = std::max(face_max[2], static_cast<double>(vertex.pz));
+        face_min[0] = std::min(face_min[0], static_cast<double>(px));
+        face_min[1] = std::min(face_min[1], static_cast<double>(py));
+        face_min[2] = std::min(face_min[2], static_cast<double>(pz));
+        face_max[0] = std::max(face_max[0], static_cast<double>(px));
+        face_max[1] = std::max(face_max[1], static_cast<double>(py));
+        face_max[2] = std::max(face_max[2], static_cast<double>(pz));
         ++face_count;
       }
       if (eye) {
-        eye_sum[0] += vertex.px;
-        eye_sum[1] += vertex.py;
-        eye_sum[2] += vertex.pz;
+        eye_sum[0] += px;
+        eye_sum[1] += py;
+        eye_sum[2] += pz;
         ++eye_count;
       }
     }
@@ -208,8 +231,8 @@ bool render_head_portrait(const std::vector<dao::render::MeshData>& meshes,
     item.transform = view_projection;
     item.normals = Mat4{};
     item.lit = false;
-    item.palette = nullptr;
-    item.palette_size = 0;
+    item.palette = palette != nullptr && !palette->empty() ? palette->data() : nullptr;
+    item.palette_size = palette != nullptr ? static_cast<int>(palette->size()) : 0;
     item.depth_test = true;
     item.blend = dao::render::Blend::Opaque;
     item.alpha_test = true;

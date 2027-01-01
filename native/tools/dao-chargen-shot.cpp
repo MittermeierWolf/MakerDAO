@@ -234,8 +234,17 @@ int main(int argc, char** argv) {
       portrait_options.background_rgb[1] = background[1];
       portrait_options.background_rgb[2] = background[2];
       std::vector<std::uint8_t> portrait;
-      if (dao::viewer::render_head_portrait(body.live, body.items, 128, portrait,
-                                            portrait_options)) {
+      std::vector<dao::render::Mat4> expression_palette;
+      dao::world::Animation expression_clip;
+      if (body.has_skeleton &&
+          dao::viewer::load_portrait_expression_clip(*portrait_manager, gender == 2,
+                                                     expression_clip)) {
+        expression_palette = dao::viewer::clip_skin_palette(body.skeleton, expression_clip,
+                                                            portrait_settings.expression);
+      }
+      if (dao::viewer::render_head_portrait(
+              body.live, body.items, 128, portrait, portrait_options,
+              expression_palette.empty() ? nullptr : &expression_palette)) {
         menu.set_portrait(std::move(portrait), 128, 128);
       } else {
         menu.set_portrait({}, 0, 0);
@@ -476,6 +485,8 @@ int main(int argc, char** argv) {
   menu.click(820, 86 + 1 * 34 + 15);  // Turn Left / Right -> far right (+~26 deg)
   menu.click(865, 86 + 5 * 34 + 15);  // Background -> near-high index
   shot("appearance_portrait_turned");
+  menu.click(880, 86 + 6 * 34 + 15);  // Expression -> maximum (0.1333 s)
+  shot("appearance_portrait_expression");
   std::printf("portrait settings: pitch=%.2f yaw=%.2f distance=%.3f h=%.3f v=%.3f bg=%d expr=%.3f\n",
               menu.portrait_settings().pitch, menu.portrait_settings().yaw,
               menu.portrait_settings().distance, menu.portrait_settings().horizontal,
