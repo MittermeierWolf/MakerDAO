@@ -920,6 +920,35 @@ void test_appearance_nose_sliders() {
   CHECK(cleared.nostril_width == -2.0F);
 }
 
+void test_appearance_mouth_sliders() {
+  ChargenMenu menu;
+  menu.set_data(make_data());
+  menu.reset();
+  click_race_icon(menu, 2, 0);
+  click_next(menu);
+  CHECK(menu.screen() == ChargenScreen::Appearance);
+  menu.click(471.0, 86.0 + 5.0 * 34.0 + 16.0);
+  CHECK(menu.selected_appearance_group() == 5);
+  const auto defaults = menu.appearance_mouth_settings();
+  CHECK(defaults.height == -2.0F && defaults.lip_size == -2.0F);
+  CHECK(defaults.width == -2.0F && defaults.overbite_underbite == -2.0F);
+  const double track_x = 710.0;
+  const double track_w = 170.0;
+  const auto row_y = [](int row) { return 86.0 + row * 34.0 + 15.0; };
+  menu.click(track_x + track_w, row_y(0));  // Mouth Height -> +1
+  menu.click(track_x, row_y(1));            // Lip Size -> -1
+  menu.click(track_x + track_w, row_y(2));  // Mouth Width -> +1
+  menu.click(track_x, row_y(3));            // Overbite -> -1
+  const auto mouth = menu.appearance_mouth_settings();
+  CHECK(mouth.height == 1.0F && mouth.lip_size == -1.0F);
+  CHECK(mouth.width == 1.0F && mouth.overbite_underbite == -1.0F);
+  menu.click(471.0, 86.0 + 0.0 * 34.0 + 16.0);
+  menu.key_right();
+  const auto cleared = menu.appearance_mouth_settings();
+  CHECK(cleared.height == -2.0F && cleared.lip_size == -2.0F);
+  CHECK(cleared.width == -2.0F && cleared.overbite_underbite == -2.0F);
+}
+
 void test_mage_uses_spells() {
   ChargenMenu menu;
   menu.set_data(make_data());
@@ -966,5 +995,6 @@ int main() {
                          {"appearance-skin-sliders", test_appearance_skin_sliders},
                          {"appearance-eyes-sliders", test_appearance_eyes_sliders},
                          {"appearance-nose-sliders", test_appearance_nose_sliders},
+                         {"appearance-mouth-sliders", test_appearance_mouth_sliders},
                          {"mage-spells", test_mage_uses_spells}});
 }

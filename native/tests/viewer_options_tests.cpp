@@ -140,6 +140,21 @@ void test_nose_hero_morph_spec_parses() {
         none.options.hero_morph.nose_shape_target.empty());
 }
 
+void test_mouth_hero_morph_spec_parses() {
+  const auto parsed = parse(
+      {"--area", "test", "--player", "p.utc", "--hero-morph",
+       "-|-|-|-|-2|-2|-|-|-|-|-|-|-|-|-|-|-|-|-|-|-|-|-|-|-|-|-|-|-|-|-|-|-|-|-|1.0|-0.8|0.6|-0.4"});
+  CHECK(parsed.ok);
+  const auto& morph = parsed.options.hero_morph;
+  CHECK(morph.override_mouth_height && morph.mouth_height_weight == 1.0F);
+  CHECK(morph.override_lip_size && morph.lip_size_weight < -0.79F &&
+        morph.lip_size_weight > -0.81F);
+  CHECK(morph.override_mouth_width && morph.mouth_width_weight > 0.59F &&
+        morph.mouth_width_weight < 0.61F);
+  CHECK(morph.override_overbite_underbite && morph.overbite_underbite_weight < -0.39F &&
+        morph.overbite_underbite_weight > -0.41F);
+}
+
 void test_hero_morph_spec_removes_beard_and_rejects_out_of_range() {
   const auto parsed = parse({"--area", "test", "--player", "p.utc",
                              "--hero-morph", "-|none|-|-|-1|0"});
@@ -164,6 +179,7 @@ int main() {
     test_skin_hero_morph_spec_parses();
     test_eye_hero_morph_spec_parses();
     test_nose_hero_morph_spec_parses();
+    test_mouth_hero_morph_spec_parses();
     test_hero_morph_spec_removes_beard_and_rejects_out_of_range();
   });
 }

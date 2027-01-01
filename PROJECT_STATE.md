@@ -963,6 +963,17 @@ shape=6 bridge_depth=-1.00 ... nostril=1.00`), headless 35-token save reload
 `docs/native/phase-158-chargen-nose-sliders.md` and
 `docs/reverse-engineering/phase-158-nose-sliders.md`.
 
+## Phase 159 — Mouth-group shape sliders
+
+Appearance group 5 (`Mouth`) now has four rows (Mouth Height, Lip Size, Mouth
+Width, Overbite / Underbite) wired to face morph-target weight overrides using
+GUIPaperdoll ids 0..3 scale tables; `--hero-morph` extends to 39 tokens
+(35 + 4 mouth weights) and save `DMORPH1` envelopes persist them. Verified
+real-install chargen shots (`mouth sliders: height=1.00 lip_size=-1.00
+width=1.00 overbite=-1.00`), ctest 56/56, pytest 529/20 skipped. Details in
+`docs/native/phase-159-chargen-mouth-sliders.md` and
+`docs/reverse-engineering/phase-159-mouth-sliders.md`.
+
 ## Next Move
 
 1. Real combat follow-up (phases 94/95 targeting, hover glow, 1-point contact,

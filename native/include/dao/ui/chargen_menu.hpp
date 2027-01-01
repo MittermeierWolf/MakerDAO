@@ -77,6 +77,16 @@ struct ChargenNoseSettings {
   float nostril_width = -2.0F;
 };
 
+/// Mouth-group slider choices; -2 means "untouched, keep the preset's value".
+/// sliders: normalized -1..1 (mouth height, lip size, mouth width,
+/// overbite/underbite).
+struct ChargenMouthSettings {
+  float height = -2.0F;
+  float lip_size = -2.0F;
+  float width = -2.0F;
+  float overbite_underbite = -2.0F;
+};
+
 struct ChargenSelection {
   int gender_id = 0;
   int race_id = 0;
@@ -110,6 +120,7 @@ struct ChargenSelection {
   ChargenSkinSettings skin;
   ChargenEyesSettings eyes;
   ChargenNoseSettings nose;
+  ChargenMouthSettings mouth;
 };
 
 /// A single visible ability icon in the Skills / Spells-Talents grid.
@@ -241,6 +252,8 @@ class ChargenMenu {
   [[nodiscard]] ChargenEyesSettings appearance_eyes_settings() const;
   /// Current Nose-group slider choices (Appearance group 4).
   [[nodiscard]] ChargenNoseSettings appearance_nose_settings() const;
+  /// Current Mouth-group slider choices (Appearance group 5).
+  [[nodiscard]] ChargenMouthSettings appearance_mouth_settings() const;
   [[nodiscard]] int hovered_ability_id() const;
   [[nodiscard]] int selected_ability_id() const;
 

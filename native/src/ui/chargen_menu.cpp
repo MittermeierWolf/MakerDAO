@@ -524,6 +524,10 @@ struct ChargenMenu::Impl {
   float nose_size_value = -2.0F;
   float nose_tip_depth_value = -2.0F;
   float nose_nostril_width_value = -2.0F;
+  float mouth_height_value = -2.0F;
+  float mouth_lip_size_value = -2.0F;
+  float mouth_width_value = -2.0F;
+  float mouth_overbite_value = -2.0F;
   int lip_color_index = -2;
   float lip_intensity_value = -1.0F;
   int tattoo_index = -2;
@@ -906,6 +910,70 @@ struct ChargenMenu::Impl {
     return settings;
   }
 
+  struct MouthSliderSpec {
+    std::string label;
+    float minimum = 0;
+    float maximum = 0;
+    float step = 1;
+    bool integer = true;
+    int kind = 0;
+  };
+
+  [[nodiscard]] std::vector<MouthSliderSpec> mouth_slider_specs() const {
+    return {
+        {"Mouth Height", -1.0F, 1.0F, 0.05F, false, 0},
+        {"Lip Size", -1.0F, 1.0F, 0.05F, false, 1},
+        {"Mouth Width", -1.0F, 1.0F, 0.05F, false, 2},
+        {"Overbite / Underbite", -1.0F, 1.0F, 0.05F, false, 3},
+    };
+  }
+
+  [[nodiscard]] float mouth_slider_value(int kind) const {
+    switch (kind) {
+      case 0:
+        return mouth_height_value;
+      case 1:
+        return mouth_lip_size_value;
+      case 2:
+        return mouth_width_value;
+      default:
+        return mouth_overbite_value;
+    }
+  }
+
+  void set_mouth_slider_value(int kind, float value) {
+    switch (kind) {
+      case 0:
+        mouth_height_value = value;
+        break;
+      case 1:
+        mouth_lip_size_value = value;
+        break;
+      case 2:
+        mouth_width_value = value;
+        break;
+      default:
+        mouth_overbite_value = value;
+        break;
+    }
+  }
+
+  void reset_mouth_overrides() {
+    mouth_height_value = -2.0F;
+    mouth_lip_size_value = -2.0F;
+    mouth_width_value = -2.0F;
+    mouth_overbite_value = -2.0F;
+  }
+
+  [[nodiscard]] ChargenMouthSettings mouth_settings_array() const {
+    ChargenMouthSettings settings;
+    settings.height = mouth_height_value;
+    settings.lip_size = mouth_lip_size_value;
+    settings.width = mouth_width_value;
+    settings.overbite_underbite = mouth_overbite_value;
+    return settings;
+  }
+
   [[nodiscard]] float skin_slider_value(int kind) const {
     switch (kind) {
       case 0:
@@ -1101,6 +1169,7 @@ struct ChargenMenu::Impl {
     reset_skin_overrides();
     reset_eyes_overrides();
     reset_nose_overrides();
+    reset_mouth_overrides();
     bump();
   }
 
@@ -1471,6 +1540,7 @@ struct ChargenMenu::Impl {
     reset_skin_overrides();
     reset_eyes_overrides();
     reset_nose_overrides();
+    reset_mouth_overrides();
     if (class_index < 0) {
       background_id = 0;
     } else if (!class_available_for_race(class_id(), race_id())) {
@@ -1519,6 +1589,7 @@ struct ChargenMenu::Impl {
         reset_skin_overrides();
         reset_eyes_overrides();
     reset_nose_overrides();
+    reset_mouth_overrides();
         if (!name_edited) {
           refresh_name_default();
         }
@@ -1540,6 +1611,7 @@ struct ChargenMenu::Impl {
     reset_skin_overrides();
     reset_eyes_overrides();
     reset_nose_overrides();
+    reset_mouth_overrides();
     if (!name_edited) {
       refresh_name_default();
     }
@@ -2006,6 +2078,16 @@ struct ChargenMenu::Impl {
             return hit;
           }
         }
+      } else if (appearance_group == 5) {
+        const auto specs = mouth_slider_specs();
+        for (std::size_t i = 0; i < specs.size(); ++i) {
+          const Rect row{700.0, 86.0 + static_cast<double>(i) * 34.0, 260.0, 30.0};
+          if (row.contains(sx, sy)) {
+            hit.type = ChargenHitType::AppearanceSlider;
+            hit.index = static_cast<int>(i);
+            return hit;
+          }
+        }
       } else if (appearance_group == 8) {
         for (int i = 0; i < 7; ++i) {
           const Rect row{700.0, 86.0 + i * 34.0, 260.0, 30.0};
@@ -2309,6 +2391,17 @@ struct ChargenMenu::Impl {
                     std::round((value - spec.minimum) / spec.step) * spec.step;
             value = std::clamp(value, spec.minimum, spec.maximum);
             set_nose_slider_value(spec.kind, value);
+            bump();
+          }
+        } else if (appearance_group == 5) {
+          const auto specs = mouth_slider_specs();
+          if (hit.index >= 0 && hit.index < static_cast<int>(specs.size())) {
+            const auto& spec = specs[static_cast<std::size_t>(hit.index)];
+            float value = spec.minimum + static_cast<float>(t) * (spec.maximum - spec.minimum);
+            value = spec.minimum +
+                    std::round((value - spec.minimum) / spec.step) * spec.step;
+            value = std::clamp(value, spec.minimum, spec.maximum);
+            set_mouth_slider_value(spec.kind, value);
             bump();
           }
         } else if (appearance_group == 8 && hit.index >= 0 && hit.index < 7) {
@@ -2908,6 +3001,45 @@ struct ChargenMenu::Impl {
         }
         d.text(slider_face, shown, 888.0, row_y + 21.0, active ? kGoldBright : kCream, 0);
       }
+    } else if (appearance_group == 5) {
+      const FontFace& slider_face = body_face(12, last_scale);
+      const double track_x = 710.0;
+      const double track_w = 170.0;
+      const auto specs = mouth_slider_specs();
+      for (std::size_t i = 0; i < specs.size(); ++i) {
+        const double row_y = 86.0 + static_cast<double>(i) * 34.0;
+        const bool active = hover.type == ChargenHitType::AppearanceSlider &&
+                            hover.index == static_cast<int>(i);
+        if (active) {
+          d.fill_rect(580.0, row_y, 390.0, 30.0,
+                      std::array<std::uint8_t, 4>{28, 24, 17, 190}.data());
+        }
+        const auto& spec = specs[i];
+        const float raw = mouth_slider_value(spec.kind);
+        const bool preset_default = raw < -1.5F;
+        const float value = preset_default ? spec.minimum : raw;
+        const double t = spec.maximum > spec.minimum
+                             ? static_cast<double>(std::clamp(
+                                   (value - spec.minimum) / (spec.maximum - spec.minimum),
+                                   0.0F, 1.0F))
+                             : 0.0;
+        d.text(slider_face, spec.label, 580.0, row_y + 21.0,
+               active ? kGoldBright : kGold, 0);
+        d.fill_rect(track_x, row_y + 12.0, track_w, 7.0,
+                    std::array<std::uint8_t, 4>{52, 44, 32, 230}.data());
+        d.stroke_rect(track_x, row_y + 12.0, track_w, 7.0, kPanelLine, 1.0);
+        d.fill_rect(track_x + t * track_w - 4.0, row_y + 5.0, 8.0, 21.0,
+                    active ? kGoldBright : kGold);
+        std::string shown;
+        if (preset_default) {
+          shown = "Preset";
+        } else {
+          char buffer[16];
+          std::snprintf(buffer, sizeof(buffer), "%+.2f", static_cast<double>(raw));
+          shown = buffer;
+        }
+        d.text(slider_face, shown, 888.0, row_y + 21.0, active ? kGoldBright : kCream, 0);
+      }
     } else if (appearance_group == 8) {
       const FontFace& slider_face = body_face(12, last_scale);
       const double track_x = 710.0;
@@ -3326,6 +3458,7 @@ void ChargenMenu::reset() {
   s.reset_skin_overrides();
   s.reset_eyes_overrides();
   s.reset_nose_overrides();
+  s.reset_mouth_overrides();
   s.voice_preview_pending = false;
   s.portrait = {};
   s.body_preview = {};
@@ -3420,6 +3553,9 @@ ChargenEyesSettings ChargenMenu::appearance_eyes_settings() const {
 ChargenNoseSettings ChargenMenu::appearance_nose_settings() const {
   return impl_->nose_settings_array();
 }
+ChargenMouthSettings ChargenMenu::appearance_mouth_settings() const {
+  return impl_->mouth_settings_array();
+}
 int ChargenMenu::hovered_ability_id() const {
   return impl_->hover.type == ChargenHitType::Ability ? impl_->hover.index : 0;
 }
@@ -3473,6 +3609,7 @@ bool ChargenMenu::take_selection(ChargenSelection& out) const {
   out.skin = impl_->skin_settings_array();
   out.eyes = impl_->eyes_settings_array();
   out.nose = impl_->nose_settings_array();
+  out.mouth = impl_->mouth_settings_array();
   return out.gender_id != 0 && out.race_id != 0 && out.class_id != 0 && out.background_id != 0;
 }
 void ChargenMenu::consume_start() { impl_->start_pending = false; }

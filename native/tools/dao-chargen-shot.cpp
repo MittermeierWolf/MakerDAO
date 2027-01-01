@@ -182,10 +182,11 @@ int main(int argc, char** argv) {
     const auto skin_settings = menu.appearance_skin_settings();
     const auto eyes_settings = menu.appearance_eyes_settings();
     const auto nose_settings = menu.appearance_nose_settings();
+    const auto mouth_settings = menu.appearance_mouth_settings();
     const auto& chargen_data = menu.data();
     const auto morph_overrides = dao::tools::chargen_morph_overrides(
         chargen_data, race, gender, menu.selected_background(), hair_sliders, skin_settings,
-        eyes_settings, nose_settings);
+        eyes_settings, nose_settings, mouth_settings);
     char portrait_key_buffer[256];
     std::snprintf(portrait_key_buffer, sizeof(portrait_key_buffer),
                   "%d:%d:%s:%.4f:%.4f:%.4f:%.4f:%.4f:%d:%.4f", race, gender, preset.c_str(),
@@ -374,6 +375,20 @@ int main(int argc, char** argv) {
                 static_cast<double>(ns.nose_depth), static_cast<double>(ns.tip_width),
                 static_cast<double>(ns.nose_size), static_cast<double>(ns.tip_depth),
                 static_cast<double>(ns.nostril_width));
+  }
+  // Mouth group: show the four rows and exercise each slider.
+  menu.click(471, 86 + 5 * 34 + 16);  // Mouth group
+  shot("appearance_mouth_group");
+  menu.click(710 + 170, 86 + 0 * 34 + 15);  // Mouth Height -> +1
+  menu.click(710, 86 + 1 * 34 + 15);        // Lip Size -> -1
+  menu.click(710 + 170, 86 + 2 * 34 + 15);  // Mouth Width -> +1
+  menu.click(710, 86 + 3 * 34 + 15);        // Overbite / Underbite -> -1
+  shot("appearance_mouth_changed");
+  {
+    const auto mo = menu.appearance_mouth_settings();
+    std::printf("mouth sliders: height=%.2f lip_size=%.2f width=%.2f overbite=%.2f\n",
+                static_cast<double>(mo.height), static_cast<double>(mo.lip_size),
+                static_cast<double>(mo.width), static_cast<double>(mo.overbite_underbite));
   }
   // Portrait group: show slider rows and exercise a camera/backdrop change.
   menu.click(471, 86 + 8 * 34 + 16);  // Portrait group

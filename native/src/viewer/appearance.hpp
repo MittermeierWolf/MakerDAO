@@ -130,6 +130,16 @@ struct HeadMorphOverrides {
   float tip_depth_weight = 0.0F;
   bool override_nostril_width = false;
   float nostril_width_weight = 0.0F;
+
+  // Mouth-group shape sliders (morph target weights).
+  bool override_mouth_height = false;
+  float mouth_height_weight = 0.0F;
+  bool override_lip_size = false;
+  float lip_size_weight = 0.0F;
+  bool override_mouth_width = false;
+  float mouth_width_weight = 0.0F;
+  bool override_overbite_underbite = false;
+  float overbite_underbite_weight = 0.0F;
 };
 
 [[nodiscard]] std::string trim_nul(std::string text);
