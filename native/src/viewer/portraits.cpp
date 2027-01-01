@@ -404,8 +404,8 @@ bool render_paperdoll(const std::vector<PaperdollPart>& parts, int width, int he
                                        static_cast<double>(head_maximum[1] - head_minimum[1]));
     center[0] = head_center[0];
     center[1] = head_center[1];
-    center[2] = head_center[2] - head_height * 0.28;
-    half_size = std::max(head_height * 1.85, head_width * 0.5 / aspect) * 1.02;
+    center[2] = head_center[2] - head_height * 0.26;
+    half_size = std::max(head_height * 1.86, head_width * 0.5 / aspect) * 1.02;
   } else {
     // Full-body chargen framing centres the body silhouette and ignores the
     // sheathed weapon's horizontal extent (the hilt stays in frame vertically).
@@ -468,37 +468,39 @@ bool render_paperdoll(const std::vector<PaperdollPart>& parts, int width, int he
   // fixed relative to the turned paper-doll pose.
   dao::render::WorldLighting studio;
   studio.count = 3;
-  studio.ambient[0] = 0.17F;
-  studio.ambient[1] = 0.18F;
-  studio.ambient[2] = 0.21F;
+  // Low cool ambient + warm amber key on the viewer's right + cyan fill on
+  // the viewer's left, matching the retail chargen studio frame's face/armor
+  // wrap.  Camera yaw ~ -0.25 puts screen-right towards model -X.
+  studio.ambient[0] = 0.15F;
+  studio.ambient[1] = 0.16F;
+  studio.ambient[2] = 0.19F;
   studio.ambient[3] = 1.0F;
-  // Cool key/rim from the screen's upper left (front-left of the character),
-  // like the retail frame's blue-white highlight edge.
-  studio.lights[0].position[0] = 0.85F;
-  studio.lights[0].position[1] = 0.15F;
+  studio.lights[0].position[0] = -0.85F;
+  studio.lights[0].position[1] = 0.45F;
   studio.lights[0].position[2] = 2.0F;
-  studio.lights[0].reach = 4.5F;
-  studio.lights[0].colour[0] = 0.95F;
-  studio.lights[0].colour[1] = 0.99F;
-  studio.lights[0].colour[2] = 1.08F;
+  studio.lights[0].reach = 4.6F;
+  studio.lights[0].colour[0] = 1.22F;
+  studio.lights[0].colour[1] = 0.90F;
+  studio.lights[0].colour[2] = 0.58F;
   studio.lights[0].colour[3] = 1.0F;
   // Warm low bounce on the legs/boots.
   studio.lights[1].position[0] = 0.25F;
   studio.lights[1].position[1] = 1.15F;
   studio.lights[1].position[2] = 0.25F;
   studio.lights[1].reach = 2.6F;
-  studio.lights[1].colour[0] = 0.45F;
-  studio.lights[1].colour[1] = 0.26F;
-  studio.lights[1].colour[2] = 0.13F;
+  studio.lights[1].colour[0] = 0.38F;
+  studio.lights[1].colour[1] = 0.21F;
+  studio.lights[1].colour[2] = 0.10F;
   studio.lights[1].colour[3] = 1.0F;
-  // Dim cool fill from the opposite side so the shadow side stays readable.
-  studio.lights[2].position[0] = -1.3F;
-  studio.lights[2].position[1] = 0.9F;
-  studio.lights[2].position[2] = 1.2F;
-  studio.lights[2].reach = 3.4F;
-  studio.lights[2].colour[0] = 0.16F;
-  studio.lights[2].colour[1] = 0.19F;
-  studio.lights[2].colour[2] = 0.28F;
+  // Cool cyan fill from the viewer's left so the shadow side reads like the
+  // retail portrait's carved blue-green cheek.
+  studio.lights[2].position[0] = 1.15F;
+  studio.lights[2].position[1] = 0.65F;
+  studio.lights[2].position[2] = 1.5F;
+  studio.lights[2].reach = 4.0F;
+  studio.lights[2].colour[0] = 0.28F;
+  studio.lights[2].colour[1] = 0.50F;
+  studio.lights[2].colour[2] = 0.68F;
   studio.lights[2].colour[3] = 1.0F;
   for (const auto& part : parts) {
     if (part.meshes == nullptr || part.items == nullptr ||

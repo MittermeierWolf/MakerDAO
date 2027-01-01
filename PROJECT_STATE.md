@@ -1108,6 +1108,17 @@ right-of-center/full height near-frontal (yaw -0.25), boots grounded, no edge
 clipping. ctest 56/56, pytest 529/20 skipped. Details in
 `docs/native/phase-169-chargen-ui-fidelity.md`.
 
+## Phase 170 — Chargen studio lighting wrap, category ribbon, margins
+
+`render_paperdoll` lighting now matches the retail frame's warm-right/cool-left
+wrap (amber key from model -X, cyan fill from model +X, raised ambient/key for
+full-body readability). Appearance category list is right-aligned against a
+vertical gold divider with a dark selected-row banner, thin gold rails and
+diamond cap. Bust framing widened slightly (`head_height * 1.86`) so both
+pauldrons fit inside 340x700 with margin. Full-body right-shift tuned to 0.15.
+ctest 56/56, pytest 529/20 skipped. Details in
+`docs/native/phase-170-chargen-lighting-categories.md`.
+
 ## Next Move
 
 1. Real combat follow-up (phases 94/95 targeting, hover glow, 1-point contact,

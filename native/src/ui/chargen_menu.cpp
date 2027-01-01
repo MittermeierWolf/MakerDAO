@@ -3109,20 +3109,24 @@ struct ChargenMenu::Impl {
                                                 "Mouth",  "Jaw / Cheeks", "Neck / Ears",
                                                 "Portrait", "Voice"};
     const FontFace& entry_face = title_face(13, last_scale);
+    // Retail SliderGroupList_mc: labels right-aligned against a vertical gold
+    // divider; the active row carries a dark banner with thin gold top/bottom
+    // rails and a pointed gold end-cap.
+    d.fill_rect(567.0, 78.0, 1.5, 374.0, kPanelLine);
     for (int i = 0; i < 10; ++i) {
       const double y = 86.0 + i * 34.0;
       const bool selected = i == appearance_group;
       const bool hovered = hover.type == ChargenHitType::AppearanceGroup && hover.index == i;
       if (selected) {
-        d.text(entry_face, kGroups[i], 471.0, y + 21.0, kGoldBright, 1);
-        // gold pointer ornaments either side of the active entry
-        const int text_w = entry_face.text_width(kGroups[i]);
-        const double half = text_w / (2.0 * last_scale) + 12.0;
-        d.triangle_right(471.0 - half, y + 15.0, 9.0, kGold);
-        d.triangle_left(471.0 + half, y + 15.0, 9.0, kGold);
+        d.fill_rect(367.0, y + 1.0, 194.0, 29.0, std::array<std::uint8_t, 4>{16, 13, 10, 190}.data());
+        d.fill_rect(367.0, y + 2.0, 191.0, 1.0, kGoldDim);
+        d.fill_rect(367.0, y + 29.0, 191.0, 1.0, kGoldDim);
+        d.diamond(561.0, y + 16.0, 4.5, 6.0, kGold);
+        d.diamond(561.0, y + 16.0, 1.5, 2.5, kGoldBright);
+        d.text(entry_face, kGroups[i], 549.0, y + 21.0, kGoldBright, 2);
       } else {
-        d.text(entry_face, kGroups[i], 471.0, y + 21.0,
-               hovered ? kGold : kGoldDim, 1);
+        d.text(entry_face, kGroups[i], 549.0, y + 21.0,
+               hovered ? kGold : kGoldDim, 2);
       }
     }
     if (appearance_group == 9) {

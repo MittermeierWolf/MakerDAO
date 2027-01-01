@@ -2546,7 +2546,7 @@ int main(int argc, char** argv) {
     std::vector<std::uint8_t> preview;
     const bool chargen_bust = chargen_menu.screen() == dao::ui::ChargenScreen::Appearance;
     if (!dao::viewer::render_paperdoll(parts, 340, 700, preview, chargen_preview_yaw, chargen_bust,
-                                       chargen_bust ? 0.0 : 0.17)) {
+                                       chargen_bust ? 0.0 : 0.15)) {
       return false;
     }
     if (!chargen_backdrop_ready && chargen_portrait_manager) {

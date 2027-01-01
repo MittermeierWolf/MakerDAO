@@ -446,3 +446,7 @@ Chargen UI: `render_head_portrait` has `bust` mode for the medallion;
 `render_paperdoll` takes `bust` and `screen_offset_x` for the Appearance zoom /
 Race-Gender right-shifted stage; slider styling lives in
 `draw_appearance_slider_row` (track x 608..746, label x 772).
+
+Chargen preview studio lighting (warm right/cool left key-fill) lives in
+`render_paperdoll`; category list divider/selected ribbon is drawn in
+`ChargenMenu::Impl::draw_appearance`.

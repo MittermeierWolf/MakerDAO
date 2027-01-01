@@ -319,7 +319,7 @@ int main(int argc, char** argv) {
       const bool chargen_bust = menu.screen() == dao::ui::ChargenScreen::Appearance;
       const bool preview_ok =
           dao::viewer::render_paperdoll(parts, 340, 700, preview, preview_yaw, chargen_bust,
-                                       chargen_bust ? 0.0 : 0.17);
+                                       chargen_bust ? 0.0 : 0.15);
       const double preview_ms =
           std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() -
                                                     preview_start)
