@@ -47,6 +47,7 @@ constexpr std::uint32_t kObjectRank = 16612;
 constexpr std::uint32_t kPlayerCharChar = 16208;
 constexpr std::uint32_t kPlayerAppearance = 16320;
 constexpr std::uint32_t kPlayerSoundSet = 16951;
+constexpr std::uint32_t kPlayerMorph = 16950;
 constexpr std::uint32_t kPlayerMapZoom = 16295;
 constexpr std::uint32_t kPlayerMapLegend = 16296;
 constexpr std::uint32_t kPlayerTimePlayed = 16298;
@@ -335,6 +336,30 @@ std::vector<std::int32_t> int_list(const gff4::Struct4* structure, std::uint32_t
   return out;
 }
 
+std::vector<std::uint8_t> byte_list(const gff4::Struct4* structure, std::uint32_t label) {
+  std::vector<std::uint8_t> out;
+  const auto* value = field(structure, label);
+  if (value == nullptr) {
+    return out;
+  }
+  if (value->value.kind == gff4::ValueKind::list) {
+    out.reserve(value->value.list.size());
+    for (const auto& item : value->value.list) {
+      if (item.kind == gff4::ValueKind::integer) {
+        out.push_back(static_cast<std::uint8_t>(item.integer & 0xFF));
+      } else if (item.kind == gff4::ValueKind::number) {
+        out.push_back(static_cast<std::uint8_t>(static_cast<int>(item.number) & 0xFF));
+      }
+    }
+  } else if (value->value.kind == gff4::ValueKind::numbers) {
+    out.reserve(value->value.numbers.size());
+    for (const double number : value->value.numbers) {
+      out.push_back(static_cast<std::uint8_t>(static_cast<int>(number) & 0xFF));
+    }
+  }
+  return out;
+}
+
 std::vector<std::string> string_list(const gff4::Struct4* structure, std::uint32_t label) {
   std::vector<std::string> out;
   const auto* value = field(structure, label);
@@ -489,6 +514,7 @@ SavedPlayer parse_player(const gff4::Struct4& root) {
       real_number(player_struct, kPlayerPortraitExpression, player.portrait.expression));
   player.portrait.distance = static_cast<float>(
       real_number(player_struct, kPlayerPortraitDistance, player.portrait.distance));
+  player.morph_blob = byte_list(player_struct, kPlayerMorph);
   player.portrait.horizontal = static_cast<float>(
       real_number(player_struct, kPlayerPortraitHorizontal, player.portrait.horizontal));
   player.portrait.vertical = static_cast<float>(
@@ -1222,6 +1248,15 @@ std::vector<std::byte> encode_gff4(std::vector<GffTemplateDef> templates,
                 const float converted = static_cast<float>(items[index].number);
                 const auto raw = std::bit_cast<std::uint32_t>(converted);
                 put_u32(at, raw);
+              } else if (width == 1) {
+                const std::byte byte = static_cast<std::byte>(items[index].integer & 0xFF);
+                write_le(data, at, &byte, 1);
+              } else if (width == 2) {
+                const std::uint16_t word =
+                    static_cast<std::uint16_t>(items[index].integer & 0xFFFF);
+                const std::byte bytes[2] = {static_cast<std::byte>(word & 0xFF),
+                                            static_cast<std::byte>((word >> 8) & 0xFF)};
+                write_le(data, at, bytes, 2);
               } else {
                 put_u32(at, static_cast<std::uint32_t>(items[index].integer));
               }
@@ -1311,7 +1346,7 @@ GffTemplateDef template_version() {
   return def;
 }
 
-std::vector<GffTemplateDef> save_templates() {
+std::vector<GffTemplateDef> save_templates(bool include_morph) {
   // Template order follows the Python oracle's depth-first schema compile.
   std::vector<GffTemplateDef> templates(24);
   templates[0].raw = {
@@ -1448,6 +1483,9 @@ std::vector<GffTemplateDef> save_templates() {
       raw_scalar(kPlayerPortraitHorizontal, 8),
       raw_scalar(kPlayerPortraitVertical, 8),
   };
+  if (include_morph) {
+    templates[16].raw.push_back(raw_scalar(kPlayerMorph, 0, gff4::kFlagList));
+  }
   templates[17].raw = {
       raw_scalar(kAppearanceType, 5),
       raw_scalar(kAppearanceGender, 0),
@@ -1724,6 +1762,14 @@ GffValue build_save_root_values(const SaveGame& save) {
       gv_set(player, kPlayerPortraitDistance, gv_float(save.player.portrait.distance));
       gv_set(player, kPlayerPortraitHorizontal, gv_float(save.player.portrait.horizontal));
       gv_set(player, kPlayerPortraitVertical, gv_float(save.player.portrait.vertical));
+    if (!save.player.morph_blob.empty()) {
+      GffValue blob = gv_list();
+      blob.items.reserve(save.player.morph_blob.size());
+      for (const std::uint8_t byte : save.player.morph_blob) {
+        blob.items.push_back(gv_scalar(byte));
+      }
+      gv_set(player, kPlayerMorph, std::move(blob));
+    }
     }
     gv_set(player_section, kPlayerCharChar, std::move(player));
     gv_set(player_section, kPlayerMapZoom, gv_float(save.player.map_zoom));
@@ -1829,7 +1875,8 @@ std::vector<std::byte> build_metadata_bytes(const SaveMetadata& metadata) {
 }
 
 std::vector<std::byte> build_save_bytes(const SaveGame& save) {
-  return encode_gff4(save_templates(), build_save_root_values(save), "SAVE", "V1.1");
+  return encode_gff4(save_templates(!save.player.morph_blob.empty()),
+                     build_save_root_values(save), "SAVE", "V1.1");
 }
 
 std::size_t write_new_save(const std::filesystem::path& save_path,
@@ -2735,6 +2782,15 @@ std::array<std::uint32_t, 4> SaveGame::plot_words(std::string_view guid) const {
   return {0, 0, 0, 0};
 }
 
+std::uint64_t fnv1a64(const std::vector<std::uint8_t>& bytes) {
+  std::uint64_t digest = 0xCBF29CE484222325ULL;
+  for (const std::uint8_t byte : bytes) {
+    digest ^= byte;
+    digest *= 0x100000001B3ULL;
+  }
+  return digest;
+}
+
 std::vector<std::string> SaveGame::canonical_lines() const {
   std::vector<std::string> lines;
   lines.push_back(join_fields({"VERSION", std::to_string(version_build),
@@ -2905,6 +2961,13 @@ std::vector<std::string> SaveGame::canonical_lines() const {
                                  format_double(portrait.distance),
                                  format_double(portrait.horizontal),
                                  format_double(portrait.vertical)}));
+  }
+  if (!player.morph_blob.empty()) {
+    char digest[24];
+    std::snprintf(digest, sizeof(digest), "%016llx",
+                  static_cast<unsigned long long>(fnv1a64(player.morph_blob)));
+    lines.push_back(join_fields({"PLAYERMORPH",
+                                 std::to_string(player.morph_blob.size()) + ":" + digest}));
   }
   return lines;
 }

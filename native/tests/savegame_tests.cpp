@@ -51,6 +51,23 @@ dao::content::SaveGame manual_save() {
   return save;
 }
 
+void test_player_morph_blob_round_trip() {
+  auto save = manual_save();
+  const std::string blob = "DMORPH1|HM_CPS_P01.mop|-|none|-|-|-2|-2|";
+  save.player.morph_blob.assign(blob.begin(), blob.end());
+  const auto payload = dao::content::build_save_bytes(save);
+  const auto parsed = dao::content::parse_save_bytes(payload);
+  CHECK(parsed.player.morph_blob == save.player.morph_blob);
+  bool saw = false;
+  for (const auto& line : parsed.canonical_lines()) {
+    if (line == "PLAYERMORPH\t40:59cd7ae4053a56c7") {
+      saw = true;
+    }
+  }
+  CHECK(saw);
+  CHECK(dao::content::patch_save_bytes(payload, parsed) == payload);
+}
+
 void test_player_portrait_round_trip() {
   auto save = manual_save();
   save.player.portrait = {10.0F, -20.0F, 18.0F, 0.25F, 0.5F, -0.25F, 0.5F};
@@ -634,6 +651,7 @@ void test_player_stats_and_abilities_round_trip() {
 int main() {
   return dao::test::run("savegame", [] {
     test_canonical_lines();
+    test_player_morph_blob_round_trip();
     test_player_portrait_round_trip();
     test_from_scratch_journal_related_lists_round_trip();
     test_patch_resizes_journal_and_unread_codex_on_fresh_save();

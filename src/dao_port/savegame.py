@@ -48,6 +48,7 @@ OBJECT_PLOT = 16250
 OBJECT_NAME = 16255
 OBJECT_RANK = 16612
 PLAYER_CHAR_CHAR = 16208
+PLAYER_CHAR_MORPH = 16950
 PLAYER_APPEARANCE = 16320
 PLAYER_SOUND_SET = 16951
 PLAYER_MAP_ZOOM = 16295
@@ -295,6 +296,14 @@ def _ints(struct: gff4.Struct | None, label: int) -> tuple[int, ...]:
     return tuple(int(entry) for entry in value.value)
 
 
+def _fnv1a64(payload: bytes) -> int:
+    digest = 0xCBF29CE484222325
+    for byte in payload:
+        digest ^= byte
+        digest = (digest * 0x100000001B3) & 0xFFFFFFFFFFFFFFFF
+    return digest
+
+
 def _fmt_floats(values: tuple[float, ...]) -> str:
     return ",".join(f"{value:.6f}" for value in values)
 
@@ -393,6 +402,7 @@ class SavedPlayer:
     talents: tuple[int, ...] = ()
     skills: tuple[int, ...] = ()
     portrait: SavedPortrait = field(default_factory=SavedPortrait)
+    morph_blob: bytes = b""
 
 
 @dataclass(frozen=True)
@@ -889,6 +899,11 @@ class SaveGame:
                     ]
                 )
             )
+        if self.player.morph_blob:
+            blob = self.player.morph_blob
+            lines.append(
+                "\t".join(["PLAYERMORPH", f"{len(blob)}:{_fnv1a64(blob):016x}"])
+            )
         return lines
 
 
@@ -942,6 +957,7 @@ def _parse_player(root: gff4.Struct) -> SavedPlayer:
         or _ints(player_struct, PLAYER_TALENT_LIST),
         skills=_ints(_as_struct(_field(player_struct, CREATURE_STATS)), PLAYER_SKILL_LIST)
         or _ints(player_struct, PLAYER_SKILL_LIST),
+        morph_blob=bytes(_ints(player_struct, PLAYER_CHAR_MORPH)),
         portrait=SavedPortrait(
             pitch=_float_scalar(player_struct, PLAYER_PORTRAIT_PITCH, -7.5),
             yaw=_float_scalar(player_struct, PLAYER_PORTRAIT_YAW, 23.5),
@@ -1552,7 +1568,7 @@ def _encode_gff4(
     return bytes(header + template_table + declaration_table + b"\x00" * padding + data)
 
 
-def _save_schema() -> tuple[_GffTemplate, dict[str, _GffTemplate]]:
+def _save_schema(include_morph: bool = False) -> tuple[_GffTemplate, dict[str, _GffTemplate]]:
     version = _GffTemplate().add(SAVE_CHEAT_USED, 0).add(SAVE_BUILD_NUMBER, 5).add(
         SAVE_VERSION_INTERNAL, 5
     )
@@ -1656,6 +1672,8 @@ def _save_schema() -> tuple[_GffTemplate, dict[str, _GffTemplate]]:
         .add(PLAYER_PORTRAIT_HORIZONTAL, 8)
         .add(PLAYER_PORTRAIT_VERTICAL, 8)
     )
+    if include_morph:
+        player.add(PLAYER_CHAR_MORPH, 0, gff4.FLAG_LIST)
     player_section = (
         _GffTemplate()
         .add(PLAYER_CHAR_CHAR, player, gff4.FLAG_STRUCT)
@@ -1834,7 +1852,7 @@ def build_save_bytes(save: SaveGame) -> bytes:
     campaign/world/journal blocks are omitted.
     """
 
-    root, _ = _save_schema()
+    root, _ = _save_schema(bool(save.player.morph_blob))
     player = save.player
 
     def _creature_values(item: SavedCreature) -> dict[int, object]:
@@ -2046,6 +2064,11 @@ def build_save_bytes(save: SaveGame) -> bytes:
                 PLAYER_PORTRAIT_DISTANCE: player.portrait.distance,
                 PLAYER_PORTRAIT_HORIZONTAL: player.portrait.horizontal,
                 PLAYER_PORTRAIT_VERTICAL: player.portrait.vertical,
+                **(
+                    {PLAYER_CHAR_MORPH: list(player.morph_blob)}
+                    if player.morph_blob
+                    else {}
+                ),
             },
             PLAYER_MAP_ZOOM: player.map_zoom,
             PLAYER_MAP_LEGEND: player.map_legend,

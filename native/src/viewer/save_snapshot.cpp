@@ -207,6 +207,10 @@ std::optional<dao::content::SaveGame> build_save_snapshot(SaveSnapshotInput& inp
         input.hero_sound_set != nullptr && !input.hero_sound_set->empty()
             ? *input.hero_sound_set
             : std::string("ss_pc_") + (female ? "f" : "m") + race + "_wise";
+    if (input.hero_morph_blob != nullptr && !input.hero_morph_blob->empty()) {
+      save_game.player.morph_blob.assign(input.hero_morph_blob->begin(),
+                                         input.hero_morph_blob->end());
+    }
     save_game.player.map_zoom = 1.0;
     save_game.player.map_legend = 0;
     if (input.script_state != nullptr) {

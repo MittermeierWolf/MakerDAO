@@ -88,6 +88,9 @@ struct SavedPlayer {
   std::vector<std::int32_t> skills;
   /// Portrait pitch/yaw/background/expression/distance/offsets (16332..16338).
   SavedPortrait portrait;
+  /// SavegamePlayerMorph (16950, uint8 blob): embedded generated MORP in retail
+  /// saves, or the port's "DMORPH1|preset|spec" envelope for chargen saves.
+  std::vector<std::uint8_t> morph_blob;
 };
 
 struct SavedPlotFlag {

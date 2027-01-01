@@ -123,6 +123,20 @@ def test_player_stats_and_abilities_round_trip():
     assert patch_save_bytes(payload, parsed) == payload
 
 
+def test_player_morph_blob_round_trip():
+    blob = b"DMORPH1|HM_CPS_P01.mop|-|none|-|-|-2|-2|"
+    save = replace(
+        _manual_save(),
+        player=replace(_manual_save().player, morph_blob=blob),
+    )
+    payload = build_save_bytes(save)
+    parsed = parse_save_bytes(payload)
+    assert parsed.player == save.player
+    assert parsed.player.morph_blob == blob
+    assert "PLAYERMORPH\t40:59cd7ae4053a56c7" in parsed.canonical_lines()
+    assert patch_save_bytes(payload, parsed) == payload
+
+
 def test_player_portrait_round_trip():
     portrait = SavedPortrait(
         pitch=10.0,

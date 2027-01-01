@@ -899,6 +899,27 @@ circular portrait and 905 in the left-preview head crop vs the all-Preset frame,
 with the face darkening to match the body. ctest 56/56, pytest 528 passed/20
 skipped. Details in `docs/native/phase-154-skin-tone-header-fix.md`.
 
+## Phase 155 — Chargen morph persistence in save field 16950
+
+Save models in both languages now parse `SavegamePlayerMorph = 16950` (player
+uint8 list: retail 53,270-byte GFF4 MORP blob preserved verbatim; port chargen
+saves carry ASCII envelope `DMORPH1|<preset>|<--hero-morph spec>`). Canonical
+line `PLAYERMORPH\t<len>:<fnv1a64>` emitted only when non-empty (Aedan save
+1240/1240 matched + byte-identical patch; default fresh save goldens unchanged;
+fresh writers add field 16950 conditionally only when blob is present). Fixed C++
+generic scalar-list encoder packing for 1/2-byte element widths. `dao-game` builds
+the envelope on chargen Play and passes `--hero-morph-blob` to the viewer;
+`SaveSnapshotInput::hero_morph_blob` writes it into from-scratch saves.
+`parse_hero_morph_spec` is exported from options.hpp; on `--load-save`,
+`dao-area-view` decodes `DMORPH1|` blobs into preset + HeadMorphOverrides before
+body/cutscene binding (`save morph: preset ..., overrides ...`) and logs opaque
+retail MORP blobs without decoding yet. Verification: ctest 56/56, pytest 529
+passed/20 skipped, compare_savegame 1240/1240; new morph-blob round-trip tests in
+both languages; end-to-end reload of a custom blob save applied hair/skin
+overrides and built the body with 13,006 vertices vs 13,809 without overrides.
+Details in `docs/native/phase-155-chargen-morph-save-persistence.md` and
+`docs/reverse-engineering/phase-155-savegame-player-morph-encoding.md`.
+
 ## Next Move
 
 1. Real combat follow-up (phases 94/95 targeting, hover glow, 1-point contact,

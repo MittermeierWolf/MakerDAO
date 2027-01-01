@@ -178,6 +178,9 @@ struct ViewerOptions {
   // ``--hero-morph <hair|beard|hairtint|browtint|eyebrows|stubble>`` carries
   // the Appearance Hair-group overrides resolved from chargenmorphcfg.xml.
   HeadMorphOverrides hero_morph;
+  // Port chargen appearance envelope "DMORPH1|<preset>|<hero-morph spec>"
+  // stored in save field 16950 and applied on reload.
+  std::string hero_morph_blob;
   // ``--talk`` starts the conversation with the nearest creature that has one, and
   // ``--talk-advance N`` steps through N lines; both exist so a conversation can be
   // verified in a still frame without a keyboard.
@@ -198,5 +201,10 @@ struct OptionParseResult {
 };
 
 OptionParseResult parse_viewer_options(int argc, char** argv);
+
+/// Parse one `--hero-morph` spec (6 hair tokens, or 18 tokens with the 12
+/// Skin-group fields) into `morph`. Returns false on malformed/out-of-range
+/// tokens (callers print their own diagnostic).
+[[nodiscard]] bool parse_hero_morph_spec(std::string_view spec, HeadMorphOverrides& morph);
 
 }  // namespace dao::viewer
