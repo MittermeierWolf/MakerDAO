@@ -2507,6 +2507,12 @@ int main(int argc, char** argv) {
   bool chargen_preview_dragging = false;
   double chargen_drag_last_x = 0.0;
   bool chargen_preview_preloaded = false;
+  std::string chargen_preview_last_key;
+  double chargen_preview_last_yaw = 0.0;
+  int chargen_preview_last_width = 0;
+  int chargen_preview_last_height = 0;
+  int chargen_preview_last_screen = -1;
+  std::string chargen_preview_last_body_key;
   dao::render::Texture chargen_preview_texture;
   chargen_preview_texture.width = 1;
   chargen_preview_texture.height = 1;
@@ -2525,10 +2531,21 @@ int main(int argc, char** argv) {
     if (!chargen_body.has_value() || !chargen_body->active) {
       return false;
     }
-    if (chargen_body->idle_clip.has_value()) {
-      chargen_body->advance_animation(dt, false, false);
+    chargen_fx_time = 0.0;
+    const int preview_screen = chargen_menu.screen() == dao::ui::ChargenScreen::Appearance ? 1 : 0;
+    const auto [render_width_hint, render_height_hint] = chargen_preview_size();
+    // Dirty-driven live preview: only re-rasterise the software stage when the
+    // character, screen/camera or window size actually changes. The idle pose
+    // is frozen at its authored frame so holding still costs zero CPU and the
+    // Vulkan overlay keeps presenting the cached preview texture at full
+    // refresh rate (120 Hz / vsync), regardless of resolution.
+    if (render_width_hint == chargen_preview_last_width &&
+        render_height_hint == chargen_preview_last_height &&
+        preview_screen == chargen_preview_last_screen &&
+        chargen_body_key == chargen_preview_last_body_key &&
+        chargen_preview_yaw == chargen_preview_last_yaw && !chargen_preview_last_body_key.empty()) {
+      return true;
     }
-    chargen_fx_time += dt;
     std::vector<dao::viewer::PaperdollPart> parts;
     dao::viewer::PaperdollPart body_part;
     body_part.meshes = &chargen_body->live;
@@ -2568,24 +2585,28 @@ int main(int argc, char** argv) {
       }
     }
     const auto [preview_width, preview_height] = chargen_preview_size();
+    const auto [render_width, render_height] = dao::viewer::chargen_preview_internal_size(
+        preview_width, preview_height,
+        chargen_preview_dragging ? dao::viewer::kChargenPreviewDragMaxHeight
+                                 : dao::viewer::kChargenPreviewMaxHeight);
     bool preview_ok = false;
     if (chargen_stage && chargen_stage->ready()) {
-      preview_ok = chargen_stage->render(parts, preview_width, preview_height, chargen_bust,
+      preview_ok = chargen_stage->render(parts, render_width, render_height, chargen_bust,
                                          chargen_preview_yaw, chargen_fx_time, preview);
     } else {
-      preview_ok = dao::viewer::render_paperdoll(parts, preview_width, preview_height, preview,
+      preview_ok = dao::viewer::render_paperdoll(parts, render_width, render_height, preview,
                                                  -0.25, chargen_bust, chargen_bust ? 0.0 : 0.15);
     }
     if (!preview_ok) {
       return false;
     }
     if (use_vulkan_menu && menu_overlay.ready()) {
-      if (chargen_preview_texture.width != preview_width ||
-          chargen_preview_texture.height != preview_height) {
+      if (chargen_preview_texture.width != render_width ||
+          chargen_preview_texture.height != render_height) {
         chargen_preview_preloaded = false;
       }
-      chargen_preview_texture.width = preview_width;
-      chargen_preview_texture.height = preview_height;
+      chargen_preview_texture.width = render_width;
+      chargen_preview_texture.height = render_height;
       chargen_preview_texture.mipmaps = false;
       chargen_preview_texture.rgba = std::move(preview);
       ++chargen_preview_texture.revision;
@@ -2594,8 +2615,14 @@ int main(int argc, char** argv) {
         chargen_preview_preloaded = true;
       }
     } else {
-      chargen_menu.set_preview(std::move(preview), preview_width, preview_height);
+      chargen_menu.set_preview(std::move(preview), render_width, render_height);
     }
+    chargen_preview_last_width = preview_width;
+    chargen_preview_last_height = preview_height;
+    chargen_preview_last_screen = preview_screen;
+    chargen_preview_last_body_key = chargen_body_key;
+    chargen_preview_last_yaw = chargen_preview_yaw;
+    (void)dt;
     return true;
   };
   const auto update_chargen_portrait = [&]() {
@@ -2707,6 +2734,7 @@ int main(int argc, char** argv) {
     }
     chargen_body.reset();
     chargen_body_key.clear();
+    chargen_preview_last_body_key.clear();
     chargen_weapons.clear();
     chargen_menu.set_portrait({}, 0, 0);
     if (use_vulkan_menu && menu_overlay.ready()) {
@@ -3872,7 +3900,12 @@ int main(int argc, char** argv) {
         }
       } else if (event.type == SDL_MOUSEBUTTONUP &&
                  event.button.button == SDL_BUTTON_LEFT && screen == Screen::Chargen) {
-        chargen_preview_dragging = false;
+        if (chargen_preview_dragging) {
+          chargen_preview_dragging = false;
+          // Force one crisp, full-cap frame now that the orbit drag settled.
+          chargen_preview_last_body_key.clear();
+          dirty = true;
+        }
       } else if (event.type == SDL_MOUSEWHEEL && screen == Screen::Chargen) {
         const std::uint64_t before = chargen_menu.revision();
         if (event.wheel.y > 0) {

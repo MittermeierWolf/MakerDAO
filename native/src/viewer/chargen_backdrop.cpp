@@ -1,5 +1,6 @@
 #include "viewer/chargen_backdrop.hpp"
 
+#include <chrono>
 #include <deque>
 
 #include "viewer/camera.hpp"
@@ -136,12 +137,27 @@ struct ChargenStage::Impl {
   // animation/hover frames only rasterise the live character, shadow and fx.
   bool room_cache_valid = false;
   std::array<float, 16> room_cache_vp{};
+  double room_cache_fx_time = 0.0;
   std::vector<std::uint8_t> room_cache_color;
   std::vector<float> room_cache_depth;
+  std::vector<std::array<double, 3>> posed_scratch;
   std::array<double, 3> char_position_area{0.0, 0.0, 0.0};
   std::array<double, 4> char_orientation{0.0, 0.0, 0.0, 1.0};
   Mat4 char_world{};
 };
+
+std::array<int, 2> chargen_preview_internal_size(int display_width, int display_height,
+                                                  int max_height) {
+  if (display_width <= 0 || display_height <= 0) {
+    return {1, 1};
+  }
+  max_height = std::max(1, max_height);
+  if (display_height <= max_height) {
+    return {display_width, display_height};
+  }
+  const double scale = static_cast<double>(max_height) / static_cast<double>(display_height);
+  return {std::max(1, static_cast<int>(std::lround(display_width * scale))), max_height};
+}
 
 ChargenStage::ChargenStage() : impl_(std::make_unique<Impl>()) {}
 ChargenStage::~ChargenStage() = default;
@@ -274,6 +290,12 @@ bool ChargenStage::build(const ResourceManager& manager, std::string* error) {
   }
   if (accumulator.batches.empty()) {
     return fail("char_stage has no room geometry");
+  }
+  // Haze cards are cheap-looking but very expensive at high resolution; keep
+  // enough of each emitter's puff cloud for the retail wisp without stacking
+  // dozens of full-screen alpha quads per software frame.
+  for (auto& fx : impl_->fx_instances) {
+    fx.particle_count = std::min(fx.particle_count, 1);
   }
 
   std::size_t tinted = 0;
@@ -453,6 +475,9 @@ bool ChargenStage::render(const std::vector<PaperdollPart>& parts, int width, in
   if (!impl_->ready || width <= 0 || height <= 0 || parts.empty()) {
     return false;
   }
+  const bool profile = std::getenv("DAO_CHARGEN_PROFILE") != nullptr;
+  auto stamp = [&] { return std::chrono::steady_clock::now(); };
+  auto t_start = stamp();
   const Mat4& world = impl_->char_world;
   const std::array<double, 3> char_pos{world.m[12], world.m[13], world.m[14]};
   const std::array<double, 3> world_up{0.0, 1.0, 0.0};
@@ -583,17 +608,22 @@ bool ChargenStage::render(const std::vector<PaperdollPart>& parts, int width, in
                  target[1], target[2], distance, fov_degrees, char_pos[0], char_pos[1],
                  char_pos[2]);
   }
+  auto t_geom = stamp();
   dao::render::SoftwareBackend backend;
   backend.begin_frame(width, height, dao::render::Color{6, 5, 4, 255});
+  auto t_begin = stamp();
   const std::array<double, 3> eye_render = eye;
   const std::array<double, 3> target_render = look_point;
   // Static room (lightmapped stone chamber + `_ll` stage lights + fog).
   std::array<float, 16> current_vp{};
   std::copy(std::begin(vp.m), std::end(vp.m), current_vp.begin());
-  const bool cache_hit =
-      impl_->room_cache_valid && impl_->room_cache_vp == current_vp &&
-      backend.restore_state(impl_->room_cache_color, impl_->room_cache_depth);
+  const bool cache_hit = impl_->room_cache_valid && impl_->room_cache_vp == current_vp &&
+                         impl_->room_cache_fx_time == fx_seconds &&
+                         backend.restore_state(impl_->room_cache_color,
+                                               impl_->room_cache_depth);
   if (!cache_hit) {
+    // Static backdrop layer: room + its haze cards. The haze time is part of the
+    // key, so a frozen animation frame is rasterised once per camera and reused.
     for (const auto& stored : impl_->room_items) {
       dao::render::DrawItem item = stored;
       item.transform = vp;
@@ -603,37 +633,59 @@ bool ChargenStage::render(const std::vector<PaperdollPart>& parts, int width, in
       item.view_position[3] = 1.0F;
       backend.draw(item);
     }
+    auto t_beforefx = stamp();
+    draw_fx_cards(backend, vp, eye_render, target_render, impl_->fx_instances,
+                  const_cast<std::map<std::string, FxKind>&>(impl_->fx_kinds),
+                  const_cast<std::map<std::string, dao::render::Texture>&>(impl_->fx_textures),
+                  fx_seconds);
+    auto t_afterfx = stamp();
     backend.flush();
+    auto t_flush = stamp();
     impl_->room_cache_vp = current_vp;
+    impl_->room_cache_fx_time = fx_seconds;
     backend.save_state(impl_->room_cache_color, impl_->room_cache_depth);
     impl_->room_cache_valid = true;
+    if (profile) {
+      auto msx = [](auto a, auto b) {
+        return std::chrono::duration<double, std::milli>(b - a).count();
+      };
+      std::fprintf(stderr, "  miss: begin %.2f roomqueue+fx %.2f flush %.2f save %.2f\n",
+                   msx(t_geom, t_begin), msx(t_begin, t_beforefx), msx(t_afterfx, t_flush),
+                   msx(t_flush, stamp()));
+      (void)t_afterfx;
+    }
   }
+  auto t_cache = stamp();
   // Floor contact/cast shadow from the posed body's foot band.
   if (!parts.empty() && parts.front().meshes != nullptr && parts.front().items != nullptr &&
       parts.front().meshes->size() == parts.front().items->size() &&
       !parts.front().meshes->empty()) {
     const auto& body_part = parts.front();
     double min_y = 1.0e9;
+    impl_->posed_scratch.clear();
+    std::size_t posed_count = 0;
+    for (std::size_t index = 0; index < body_part.meshes->size(); ++index) {
+      posed_count += (*body_part.meshes)[index].vertices.size();
+    }
+    impl_->posed_scratch.reserve(posed_count);
     for (std::size_t index = 0; index < body_part.meshes->size(); ++index) {
       for (const auto& vertex : (*body_part.meshes)[index].vertices) {
         const auto p = posed_vertex(body_part.palette, vertex, body_part.model, world);
         min_y = std::min(min_y, p[1]);
+        impl_->posed_scratch.push_back(p);
       }
     }
     double lo_x = 1.0e9, hi_x = -1.0e9, lo_z = 1.0e9, hi_z = -1.0e9;
     bool have_feet = false;
-    for (std::size_t index = 0; index < body_part.meshes->size(); ++index) {
-      for (const auto& vertex : (*body_part.meshes)[index].vertices) {
-        const auto p = posed_vertex(body_part.palette, vertex, body_part.model, world);
-        if (p[1] > min_y + 0.20) {
-          continue;
-        }
-        lo_x = std::min(lo_x, p[0]);
-        hi_x = std::max(hi_x, p[0]);
-        lo_z = std::min(lo_z, p[2]);
-        hi_z = std::max(hi_z, p[2]);
-        have_feet = true;
+    for (const auto& p : impl_->posed_scratch) {
+      if (p[1] > min_y + 0.20) {
+        continue;
       }
+      lo_x = std::min(lo_x, p[0]);
+      hi_x = std::max(hi_x, p[0]);
+      lo_z = std::min(lo_z, p[2]);
+      hi_z = std::max(hi_z, p[2]);
+      have_feet = true;
     }
     if (have_feet) {
       const double cx = 0.5 * (lo_x + hi_x);
@@ -745,11 +797,9 @@ bool ChargenStage::render(const std::vector<PaperdollPart>& parts, int width, in
       backend.draw(item);
     }
   }
-  draw_fx_cards(backend, vp, eye_render, target_render, impl_->fx_instances,
-                const_cast<std::map<std::string, FxKind>&>(impl_->fx_kinds),
-                const_cast<std::map<std::string, dao::render::Texture>&>(impl_->fx_textures),
-                fx_seconds);
+  auto t_draw = stamp();
   auto surface = backend.resolve();
+  auto t_resolve = stamp();
   if (surface.width != width || surface.height != height) {
     return false;
   }
@@ -780,6 +830,17 @@ bool ChargenStage::render(const std::vector<PaperdollPart>& parts, int width, in
     out_rgba[index + 1U] = grade_lut[1][g];
     out_rgba[index + 2U] = grade_lut[2][b];
     out_rgba[index + 3U] = 255U;
+  }
+  if (profile) {
+    auto t_end = stamp();
+    auto ms = [](auto a, auto b) {
+      return std::chrono::duration<double, std::milli>(b - a).count();
+    };
+    std::fprintf(stderr,
+                 "chargen profile: %dx%d geom %.2f cache %.2f(hit %d) draw %.2f resolve %.2f "
+                 "grade %.2f total %.2f\n",
+                 width, height, ms(t_start, t_geom), ms(t_geom, t_cache), cache_hit ? 1 : 0, ms(t_cache, t_draw),
+                 ms(t_draw, t_resolve), ms(t_resolve, t_end), ms(t_start, t_end));
   }
   return true;
 }

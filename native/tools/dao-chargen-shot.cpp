@@ -321,11 +321,13 @@ int main(int argc, char** argv) {
       const bool chargen_bust = menu.screen() == dao::ui::ChargenScreen::Appearance;
       const double shot_scale =
           static_cast<double>(shot_height) / dao::ui::kChargenStageHeight;
-      const int preview_width = std::max(
+      const int display_width = std::max(
           1, static_cast<int>(std::lround(
                  static_cast<double>(shot_width) -
                  (dao::ui::kChargenStageWidth - dao::ui::kChargenPanelLeft) * shot_scale)));
-      const int preview_height = shot_height;
+      const int display_height = shot_height;
+      const auto [preview_width, preview_height] =
+          dao::viewer::chargen_preview_internal_size(display_width, display_height);
       const bool preview_ok =
           chargen_stage.ready() &&
           chargen_stage.render(parts, preview_width, preview_height, chargen_bust, preview_orbit,

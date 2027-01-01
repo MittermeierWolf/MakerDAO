@@ -10,6 +10,22 @@
 
 namespace dao::viewer {
 
+/// Internal software rasterisation height cap for the live chargen preview.
+/// The preview is upscaled by the GPU/CPU compositor to the window's viewport;
+/// capping keeps per-change software cost bounded (~8 ms) at 1080p and 4K while
+/// holding still costs nothing (dirty-driven). 768 matches the logical stage.
+inline constexpr int kChargenPreviewMaxHeight = 1080;
+/// Lower cap used while the user drags to orbit the stage so each update stays
+/// interactive; a full-resolution frame is rendered when the drag ends.
+inline constexpr int kChargenPreviewDragMaxHeight = 640;
+
+/// Internal preview raster size for a display viewport (aspect preserving).
+/// ``max_height`` defaults to the settled cap; pass a smaller one for transient
+/// interaction frames.
+[[nodiscard]] std::array<int, 2> chargen_preview_internal_size(
+    int display_width, int display_height,
+    int max_height = kChargenPreviewMaxHeight);
+
 class ChargenStage {
  public:
   ChargenStage();

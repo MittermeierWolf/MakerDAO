@@ -1138,8 +1138,11 @@ layer snapshot + LUT grade keep steady-state frames ~10 ms. Shared
 `flush`/`save_state`/`restore_state`. The chargen UI stage is now
 height-scaled and right-anchored with the live preview filling the full left
 field (no more windowboxing at any resolution; verified at 1024x768 and
-1920x1080 via `DAO_CHARGEN_WINDOW`). ctest 56/56, pytest 529/20 skipped.
-Details in `docs/native/phase-171-chargen-live-stage.md`.
+1920x1080 via `DAO_CHARGEN_WINDOW`). The live preview is now dirty-driven
+(re-rendered only when character/screen/camera/size changes; posed idle frame
+frozen) with a 1080 internal raster cap and a 640 cap while orbiting, so idle
+chargen is VSync-locked at 120 fps at 1080p and 4K; ctest 56/56, pytest 529/20
+skipped. Details in `docs/native/phase-171-chargen-live-stage.md`.
 
 ## Next Move
 

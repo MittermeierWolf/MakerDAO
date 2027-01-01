@@ -117,16 +117,34 @@ over the scene, no UI stretching/artifacts.
 
 ## Performance
 
-Per-frame cost was 20–23 ms initially (340x700). At the widened 490x768 rect a
-camera-change frame costs ~24 ms; two cheap wins bring steady-state animation
-frames to ~11.5 ms (`dao-chargen-shot`, real install):
+Software rasterisation cost scales with output pixels and the per-pixel cost is
+~300 ns single-threaded, so rendering the preview every frame at full window
+resolution was 25–35 ms at 1080p and 150–260 ms at 4K (25 fps / 6 fps, CPU
+bound). The preview is now **dirty-driven** and bounded:
 
-- `SoftwareBackend` gained `flush()`, `save_state()` and `restore_state()`;
-  `ChargenStage` snapshots the static room colour+depth per camera
-  view-projection and restores it instead of re-rasterising the room on every
-  animation/hover frame (camera-change frames still pay ~16–17 ms).
-- The display grade runs from a 3x256 LUT instead of 714k `pow` calls per
-  frame (~5 ms saved).
+- `ChargenStage` snapshots the static backdrop layer (room + its haze cards,
+  now capped to one card per emitter) colour+depth per camera view-projection
+  and restores it; the display grade runs from a 3x256 LUT.
+- `dao-game` re-renders the preview only when the character (`chargen_body_key`
+  — race/gender/class/background/preset/morph sliders), the screen's camera
+  preset (full body vs Appearance bust), the orbit yaw or the window size
+  actually changes. The character pose is frozen at its authored idle frame
+  (no per-frame skeletal advance), so **holding still does zero software work**:
+  the Vulkan overlay presents the cached preview texture at the display refresh
+  rate (120 Hz vsync) at 1080p and 4K alike, with near-idle CPU/GPU.
+- Internal raster height is capped at 1080 (`chargen_preview_internal_size`):
+  1080p is native, 4K is a 2x bilinear GPU upscale instead of 4x the pixels.
+  While orbiting with a mouse drag the cap drops to 640 for interactive
+  response, and one full-resolution frame is rendered on mouse-up.
+- Measured stage frames (`dao-chargen-shot`, 1172x1080): settled update
+  (appearance/selection change, cached backdrop) ~15.7 ms; backdrop miss
+  (camera change: room 28 ms + character/shadow ~12 ms) ~42 ms at 1080p; at
+  the 640 drag cap camera frames are ~10 ms. Idle frames cost 0 ms (no render).
+- In-game interaction frame counts: selection clicks/sliders pay one ~15 ms
+  update; orbit drags run at the 640 cap and settle to crisp 1080p on release.
+  The previous continuous idle breathing animation is deliberately frozen; a
+  GPU-rendered live stage (`VulkanBackend`) would allow animating it at 4K
+  without CPU rasterisation and is the follow-up for full fidelity.
 
 ## Verification
 
@@ -139,7 +157,8 @@ frames to ~11.5 ms (`dao-chargen-shot`, real install):
   left field to the panel edge, title ornament/panel chrome sit intact over
   the scene, grounded character with contact shadow, correct race-relative
   heights and retail placement, and the dark/warm balance. Dwarf probe is
-  env-gated (`DAO_CHARGEN_DWARF_PROBE=1`).
+  env-gated (`DAO_CHARGEN_DWARF_PROBE=1`). `DAO_CHARGEN_PROFILE=1` prints the
+  per-stage timing breakdown used for the performance numbers above.
 
 ## Remaining gaps
 
