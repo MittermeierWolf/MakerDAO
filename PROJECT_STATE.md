@@ -822,6 +822,24 @@ are creator-preview only; not yet in save/in-game body) in
 `docs/native/phase-149-chargen-hair-sliders.md` and
 `docs/reverse-engineering/phase-149-hair-sliders.md`.
 
+## Phase 150 — Hair overrides carried into the new-game run
+
+`ViewerOptions` parses `--hero-morph hair|beard|hairtint|browtint|eyebrows|stubble`
+into `HeadMorphOverrides`; `dao-game` resolves the selected chargen Hair sliders
+against the loaded catalogues (empty beard -> `none`, untouched -> `-`/`-2`) and
+passes the spec on the viewer launch line. `PlayerSetupState::morph_overrides` feeds
+`build_player_body`, so the in-game gameplay body and HUD portrait apply the same
+hair/beard/tint/weight overrides as the preview; `dao-area-view` logs
+`player morph overrides: ...`. Verification: clean build, ctest 55/55, pytest 528
+passed/20 skipped; headless `--hero-morph hm_har_hb1a_0|hm_brd_b5a_0|t3_har_wht|
+t1_stb_wht|0|15` logs the overrides and builds 9 meshes/13518 vertices vs 8/12887
+without them. Save-persistence fact for next step: retail stores generated morph
+inline in player field `SavegamePlayerMorph = 16950` as a 53,270-byte GFF4 `MORP
+V0.1` blob (fields 2/23000/23001/23002; see RE phase150). Details/gaps (save/reload
+still uses only the preset `.mop`; cutscene role bodies not yet covered) in
+`docs/native/phase-150-hair-overrides-in-game.md` and
+`docs/reverse-engineering/phase-150-save-player-morph.md`.
+
 ## Next Move
 
 1. Real combat follow-up (phases 94/95 targeting, hover glow, 1-point contact,

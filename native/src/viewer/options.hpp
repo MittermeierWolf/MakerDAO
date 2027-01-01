@@ -4,6 +4,7 @@
 #include <map>
 #include "viewer/support.hpp"
 #include "viewer/common.hpp"
+#include "viewer/appearance.hpp"
 #include "dao/world/party_formation.hpp"
 
 namespace dao::viewer {
@@ -174,6 +175,9 @@ struct ViewerOptions {
   dao::content::SavedPortrait hero_portrait;
   // ``--hero-difficulty <0..3>`` retail difficulty.gda row for the new game.
   int hero_difficulty = 1;
+  // ``--hero-morph <hair|beard|hairtint|browtint|eyebrows|stubble>`` carries
+  // the Appearance Hair-group overrides resolved from chargenmorphcfg.xml.
+  HeadMorphOverrides hero_morph;
   // ``--talk`` starts the conversation with the nearest creature that has one, and
   // ``--talk-advance N`` steps through N lines; both exist so a conversation can be
   // verified in a still frame without a keyboard.

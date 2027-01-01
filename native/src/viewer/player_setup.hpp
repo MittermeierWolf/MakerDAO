@@ -29,6 +29,7 @@ struct PlayerSetupState {
   const AppearanceTable& appearances;
   VariationTables& tables;
   const std::string& player_morph;
+  const HeadMorphOverrides* morph_overrides = nullptr;
   const std::optional<double>& loaded_yaw;
   MaterialCache& actor_materials;
   std::vector<std::unique_ptr<ActorBody>>& animated_actors;

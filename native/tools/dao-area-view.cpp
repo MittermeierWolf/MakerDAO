@@ -154,6 +154,7 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
   auto& hero_abilities = options.hero_abilities;
   auto& hero_ability_types = options.hero_ability_types;
   auto& hero_sound_set = options.hero_sound_set;
+  auto& hero_morph = options.hero_morph;
   auto& talk_requested = options.talk_requested;
   auto& talk_advance = options.talk_advance;
   auto& talk_start_node = options.talk_start_node;
@@ -201,6 +202,16 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
   }
   if (loaded_save.has_value()) {
     hero_portrait = loaded_save->player.portrait;
+  }
+  if (hero_morph.override_hair || hero_morph.override_beard || hero_morph.override_hair_colour ||
+      hero_morph.override_brow_colour || hero_morph.eyebrows != -2 || hero_morph.stubble != -2) {
+    std::printf("player morph overrides: hair=%s beard=%s hair_tint=%s brow_tint=%s "
+                "eyebrows=%d stubble=%d\n",
+                hero_morph.override_hair ? hero_morph.hair_mesh.c_str() : "-",
+                hero_morph.override_beard ? hero_morph.beard_mesh.c_str() : "-",
+                hero_morph.override_hair_colour ? hero_morph.hair_tint.c_str() : "-",
+                hero_morph.override_brow_colour ? hero_morph.brow_tint.c_str() : "-",
+                hero_morph.eyebrows, hero_morph.stubble);
   }
   if (!hero_portrait.is_default()) {
     std::printf("hud: hero portrait pitch=%.2f yaw=%.2f distance=%.3f h=%.3f v=%.3f "
@@ -1020,6 +1031,7 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
                                         .appearances = appearances,
                                         .tables = tables,
                                         .player_morph = player_morph,
+                                        .morph_overrides = &hero_morph,
                                         .loaded_yaw = loaded_yaw,
                                         .actor_materials = actor_materials,
                                         .animated_actors = animated_actors,

@@ -94,6 +94,7 @@ OptionParseResult parse_viewer_options(int argc, char** argv) {
   auto& hero_sound_set = result.options.hero_sound_set;
   auto& hero_portrait = result.options.hero_portrait;
   auto& hero_difficulty = result.options.hero_difficulty;
+  auto& hero_morph = result.options.hero_morph;
   auto& talk_requested = result.options.talk_requested;
   auto& talk_advance = result.options.talk_advance;
   auto& talk_start_node = result.options.talk_start_node;
@@ -290,6 +291,61 @@ OptionParseResult parse_viewer_options(int argc, char** argv) {
       }
     } else if (argument == "--hero-sound-set" && index + 1 < argc) {
       hero_sound_set = argv[++index];
+    } else if (argument == "--hero-morph" && index + 1 < argc) {
+      const std::string spec = argv[++index];
+      std::array<std::string, 6> parts{};
+      std::size_t start = 0;
+      int count = 0;
+      while (count < 6) {
+        const std::size_t bar = spec.find('|', start);
+        parts[static_cast<std::size_t>(count++)] =
+            spec.substr(start, bar == std::string::npos ? std::string::npos : bar - start);
+        if (bar == std::string::npos) {
+          break;
+        }
+        start = bar + 1;
+      }
+      bool ok = count == 6;
+      auto parse_int = [&](const std::string& token, int fallback) -> int {
+        if (token == "-" || token == "-2" || token.empty()) {
+          return -2;
+        }
+        try {
+          return std::stoi(token);
+        } catch (const std::exception&) {
+          ok = false;
+          return fallback;
+        }
+      };
+      if (parts[0] != "-" && !parts[0].empty()) {
+        hero_morph.override_hair = true;
+        hero_morph.hair_mesh = parts[0];
+      }
+      if (parts[1] != "-" && !parts[1].empty()) {
+        hero_morph.override_beard = true;
+        hero_morph.beard_mesh = parts[1] == "none" ? std::string() : parts[1];
+      }
+      if (parts[2] != "-" && !parts[2].empty()) {
+        hero_morph.override_hair_colour = true;
+        hero_morph.hair_tint = parts[2];
+      }
+      if (parts[3] != "-" && !parts[3].empty()) {
+        hero_morph.override_brow_colour = true;
+        hero_morph.brow_tint = parts[3];
+      }
+      hero_morph.eyebrows = parse_int(parts[4], -2);
+      hero_morph.stubble = parse_int(parts[5], -2);
+      if (hero_morph.eyebrows < -1 || hero_morph.eyebrows > 3 ||
+          hero_morph.stubble < -2 || hero_morph.stubble > 15) {
+        ok = false;
+      }
+      if (!ok) {
+        std::cerr << "dao-area-view: --hero-morph expects "
+                     "hair|beard|hairtint|browtint|eyebrows|stubble\n";
+        result.ok = false;
+        result.status = 2;
+        return result;
+      }
     } else if (argument == "--hero-difficulty" && index + 1 < argc) {
       try {
         const int value = std::stoi(argv[++index]);

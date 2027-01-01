@@ -1416,7 +1416,8 @@ int main(int argc, char** argv) {
                                   const std::vector<std::string>& hero_abilities,
                                   const std::string& hero_sound_set,
                                   const std::string& hero_portrait,
-                                  const std::string& hero_difficulty, bool new_game) {
+                                  const std::string& hero_difficulty,
+                                  const std::string& hero_morph, bool new_game) {
     std::vector<std::string> parts = {viewer.string(), root.string()};
     if (!save_path.empty()) {
       parts.push_back("--load-save");
@@ -1505,6 +1506,10 @@ int main(int argc, char** argv) {
       parts.push_back("--hero-difficulty");
       parts.push_back(hero_difficulty);
     }
+    if (!hero_morph.empty()) {
+      parts.push_back("--hero-morph");
+      parts.push_back(hero_morph);
+    }
     if (gpu) {
       // Vulkan presents straight to the swapchain and vsync paces the loop; the
       // software path has to be paced by hand (see --fps in dao-area-view).
@@ -1534,7 +1539,8 @@ int main(int argc, char** argv) {
                               const std::vector<std::string>& hero_abilities,
                               const std::string& hero_sound_set,
                               const std::string& hero_portrait,
-                              const std::string& hero_difficulty, bool new_game) -> bool {
+                              const std::string& hero_difficulty,
+                              const std::string& hero_morph, bool new_game) -> bool {
     std::string session_state_path;
     if (new_game && save_path.empty() && !character.empty()) {
       const auto documents = documents_dir.empty() ? dao::content::portable_documents_root()
@@ -1547,7 +1553,7 @@ int main(int argc, char** argv) {
           launch_command(target, player_template, morph, save_path, character,
                          session_state_path, hero_gender, hero_race, hero_class, hero_name,
                          hero_background, hero_properties, hero_abilities, hero_sound_set,
-                         hero_portrait, hero_difficulty, new_game);
+                         hero_portrait, hero_difficulty, hero_morph, new_game);
       std::printf("dao-game: would run %s\n", line.c_str());
       std::fflush(stdout);
       return false;
@@ -1652,6 +1658,10 @@ int main(int argc, char** argv) {
         if (!hero_difficulty.empty()) {
           arguments.push_back("--hero-difficulty");
           arguments.push_back(hero_difficulty);
+        }
+        if (!hero_morph.empty()) {
+          arguments.push_back("--hero-morph");
+          arguments.push_back(hero_morph);
         }
         if (cut_name.empty()) {
           if (!morph.empty()) {
@@ -2055,6 +2065,7 @@ int main(int argc, char** argv) {
   std::string launch_hero_sound_set;
   std::string launch_hero_portrait;
   std::string launch_hero_difficulty;
+  std::string launch_hero_morph;
   const auto launch_from_chargen = [&]() -> bool {
     dao::ui::ChargenSelection selection;
     if (!chargen_menu.take_selection(selection)) {
@@ -2115,6 +2126,7 @@ int main(int argc, char** argv) {
     launch_hero_sound_set.clear();
     launch_hero_portrait.clear();
     launch_hero_difficulty.clear();
+    launch_hero_morph.clear();
     for (std::size_t index = 0; index < selection.abilities.size(); ++index) {
       const int id = selection.abilities[index];
       const int type = index < selection.ability_types.size() ? selection.ability_types[index] : 0;
@@ -2133,6 +2145,35 @@ int main(int argc, char** argv) {
       launch_hero_portrait = portrait_spec;
     }
     launch_hero_difficulty = std::to_string(selection.difficulty_id);
+    {
+      const auto hs = selection.hair_sliders;
+      const auto& cd = chargen_menu.data();
+      std::string hair = "-";
+      std::string beard = "-";
+      std::string hair_tint = "-";
+      std::string brow_tint = "-";
+      if (hs[0] >= 0) {
+        if (const auto* set = cd.hair_presets_for(selection.race_id, selection.gender_id);
+            set != nullptr && hs[0] < static_cast<int>(set->presets.size())) {
+          hair = set->presets[static_cast<std::size_t>(hs[0])];
+        }
+      }
+      if (hs[1] >= 0) {
+        if (const auto* set = cd.beard_presets_for(selection.race_id, selection.gender_id);
+            set != nullptr && hs[1] < static_cast<int>(set->presets.size())) {
+          const auto& name = set->presets[static_cast<std::size_t>(hs[1])];
+          beard = name.empty() ? "none" : name;
+        }
+      }
+      if (hs[2] >= 0 && hs[2] < static_cast<int>(cd.hair_colors.size())) {
+        hair_tint = cd.hair_colors[static_cast<std::size_t>(hs[2])];
+      }
+      if (hs[5] >= 0 && hs[5] < static_cast<int>(cd.brow_stubble_colors.size())) {
+        brow_tint = cd.brow_stubble_colors[static_cast<std::size_t>(hs[5])];
+      }
+      launch_hero_morph = hair + "|" + beard + "|" + hair_tint + "|" + brow_tint + "|" +
+                          std::to_string(hs[3]) + "|" + std::to_string(hs[4]);
+    }
     launch_character = allocate_character_folder();
     launch_save.clear();
     launch_requested = true;
@@ -2919,6 +2960,7 @@ int main(int argc, char** argv) {
       launch_hero_sound_set.clear();
     launch_hero_portrait.clear();
     launch_hero_difficulty.clear();
+    launch_hero_morph.clear();
         launch_character = allocate_character_folder();
         launch_requested = true;
         running = false;
@@ -3164,6 +3206,7 @@ int main(int argc, char** argv) {
       launch_hero_sound_set.clear();
     launch_hero_portrait.clear();
     launch_hero_difficulty.clear();
+    launch_hero_morph.clear();
       dirty = true;
       frame_count = 0;
       last_anim_time = std::chrono::steady_clock::now();
@@ -3470,6 +3513,7 @@ int main(int argc, char** argv) {
       launch_hero_sound_set.clear();
     launch_hero_portrait.clear();
     launch_hero_difficulty.clear();
+    launch_hero_morph.clear();
             launch_character = allocate_character_folder();
             launch_requested = true;
             running = false;
@@ -3934,7 +3978,7 @@ int main(int argc, char** argv) {
                    launch_character, launch_hero_gender, launch_hero_race, launch_hero_class,
                    launch_hero_name, launch_hero_background, launch_hero_properties,
                    launch_hero_abilities, launch_hero_sound_set, launch_hero_portrait,
-                   launch_hero_difficulty, launch_save.empty());
+                   launch_hero_difficulty, launch_hero_morph, launch_save.empty());
     if (!returned_to_menu) {
       break;
     }

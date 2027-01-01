@@ -334,7 +334,9 @@ expression) changes. The Portrait group has seven working sliders backed by the
 shipped `portraits.gda` default row and ranges; background colour uses a
 provisional 20-entry palette. The Hair group now has working Hair/Beard/Hair Color/
 Eyebrows/Stubble/Eyebrow Color sliders backed by `chargenmorphcfg.xml` catalogues,
-driving the head preview via `HeadMorphOverrides` (creator preview only for now). The Voice
+driving the head preview via `HeadMorphOverrides`; the selected overrides also
+travel on the viewer launch line as `--hero-morph` and apply to the in-game
+gameplay body/HUD portrait (save persistence still uses the preset `.mop`). The Voice
 group has a Test Voice button that decodes/plays the selected `ss_pc_*` FSB bank
 sample via `decode_soundset_preview`/`VoiceAudioOutput::play_ui_preview`. The selected attribute totals and abilities (`--hero-property`,
 `--hero-ability id:type`, plus `--hero-difficulty 0..3` for the

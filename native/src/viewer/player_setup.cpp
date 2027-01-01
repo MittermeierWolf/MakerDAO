@@ -71,7 +71,7 @@ PlayerSetupResult setup_player_body(PlayerSetupState& state) {
   if (!player_template.empty() && !cut_requested) {
     std::string player_error;
     if (!build_player_body(player_body, manager, appearances, tables, player_template, player_error,
-                           player_morph)) {
+                           player_morph, state.morph_overrides)) {
       std::cerr << "dao-area-view: " << player_error << '\n';
       return PlayerSetupResult{false, player_start, spawn_yaw};
     }
