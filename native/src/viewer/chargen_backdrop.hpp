@@ -14,4 +14,12 @@ namespace dao::viewer {
 [[nodiscard]] bool build_chargen_backdrop(const ResourceManager& manager, int width, int height,
                                           std::vector<std::uint8_t>& out_rgba);
 
+/// Composite the straight-alpha character render (``render_paperdoll``) over
+/// the opaque backdrop and paint a soft contact/cast shadow on the floor under
+/// the character's feet derived from the rendered silhouette. Output becomes
+/// opaque RGBA; safe to call per frame (pure pixel pass, no allocations).
+void composite_chargen_preview(std::vector<std::uint8_t>& preview_rgba,
+                               const std::vector<std::uint8_t>& backdrop_rgba, int width,
+                               int height);
+
 }  // namespace dao::viewer

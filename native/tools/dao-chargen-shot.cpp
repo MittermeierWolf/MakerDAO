@@ -325,21 +325,8 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "chargen preview: %.2f ms (%zu bytes)\n", preview_ms,
                      preview.size());
       }
-      if (preview_ok && chargen_backdrop.size() == preview.size()) {
-        for (std::size_t pixel = 0; pixel + 3 < preview.size(); pixel += 4) {
-          const std::uint32_t alpha = preview[pixel + 3];
-          if (alpha == 255) {
-            continue;
-          }
-          const std::uint32_t inverse = 255 - alpha;
-          for (int channel = 0; channel < 3; ++channel) {
-            preview[pixel + channel] = static_cast<std::uint8_t>(
-                (preview[pixel + channel] * alpha +
-                 chargen_backdrop[pixel + channel] * inverse + 127) /
-                255);
-          }
-          preview[pixel + 3] = 255;
-        }
+      if (preview_ok && !chargen_backdrop.empty()) {
+        dao::viewer::composite_chargen_preview(preview, chargen_backdrop, 340, 700);
       }
       if (preview_ok) {
         menu.set_preview(std::move(preview), 340, 700);

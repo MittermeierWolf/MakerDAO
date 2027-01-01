@@ -1084,6 +1084,17 @@ Verified screenshots show stone wall/column/floor with character grounded in a
 dark chamber closely matching the retail reference; ctest 56/56, pytest 529/20
 skipped. Details in `docs/native/phase-167-chargen-stage-backdrop.md`.
 
+## Phase 168 — Chargen contact/cast floor shadow
+
+`composite_chargen_preview` derives the character silhouette/foot band,
+paints a two-layer soft floor shadow shifted right/back (matching upper-left
+key light) onto the `char_stage` backdrop, then straight-alpha composites the
+character. Shared by `dao-game` and `dao-chargen-shot`; per-frame cost is the
+same pixel pass plus shadow falloff. Verified screenshots show the character
+grounded on the flagstones with visible texture through the penumbra; ctest
+56/56, pytest 529/20 skipped. Details in
+`docs/native/phase-168-chargen-contact-shadow.md`.
+
 ## Next Move
 
 1. Real combat follow-up (phases 94/95 targeting, hover glow, 1-point contact,

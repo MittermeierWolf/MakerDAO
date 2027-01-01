@@ -437,3 +437,7 @@ also prints `preview weapons: <count> socket0=<node>`. Dagger item tags
 The chargen preview now renders the shipped `char_stage` room as a one-time
 340x700 backdrop (`viewer/chargen_backdrop.cpp`); `DAO_CHARGEN_BACKDROP_DEBUG=1`
 and `DAO_CHARGEN_BACKDROP_DUMP=<path>` in `dao-chargen-shot` expose the plate.
+
+Chargen preview compositing (alpha over `char_stage` backdrop plus the
+silhouette-derived contact/cast shadow) lives in
+`viewer::composite_chargen_preview`.

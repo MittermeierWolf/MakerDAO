@@ -299,4 +299,103 @@ bool build_chargen_backdrop(const ResourceManager& manager, int width, int heigh
   return true;
 }
 
+void composite_chargen_preview(std::vector<std::uint8_t>& preview_rgba,
+                               const std::vector<std::uint8_t>& backdrop_rgba, int width,
+                               int height) {
+  const std::size_t expected =
+      static_cast<std::size_t>(std::max(0, width)) * static_cast<std::size_t>(std::max(0, height)) *
+      4U;
+  if (width <= 0 || height <= 0 || preview_rgba.size() != expected ||
+      backdrop_rgba.size() != expected) {
+    return;
+  }
+  // Measure the rendered silhouette: full opaque bbox center/width plus the
+  // bottom foot band (lowest opaque rows), so the contact shadow follows the
+  // animated pose and dragged yaw automatically.
+  int body_min_x = width;
+  int body_max_x = -1;
+  int bottom_y = -1;
+  for (int y = 0; y < height; ++y) {
+    const std::size_t row = static_cast<std::size_t>(y) * width * 4U;
+    for (int x = 0; x < width; ++x) {
+      if (preview_rgba[row + static_cast<std::size_t>(x) * 4U + 3U] >= 64U) {
+        body_min_x = std::min(body_min_x, x);
+        body_max_x = std::max(body_max_x, x);
+        bottom_y = y;
+      }
+    }
+  }
+  float shadow_cx = 0.0F;
+  float shadow_cy = 0.0F;
+  float shadow_rx = 0.0F;
+  float shadow_ry = 0.0F;
+  bool has_shadow = false;
+  if (bottom_y >= 0 && body_max_x >= body_min_x) {
+    const int band_top = std::max(0, bottom_y - std::max(4, height / 18));
+    int foot_min_x = width;
+    int foot_max_x = -1;
+    for (int y = band_top; y <= bottom_y; ++y) {
+      const std::size_t row = static_cast<std::size_t>(y) * width * 4U;
+      for (int x = 0; x < width; ++x) {
+        if (preview_rgba[row + static_cast<std::size_t>(x) * 4U + 3U] >= 64U) {
+          foot_min_x = std::min(foot_min_x, x);
+          foot_max_x = std::max(foot_max_x, x);
+        }
+      }
+    }
+    if (foot_max_x >= foot_min_x) {
+      const float foot_center = 0.5F * static_cast<float>(foot_min_x + foot_max_x);
+      const float foot_width = static_cast<float>(foot_max_x - foot_min_x + 1);
+      const float body_width = static_cast<float>(body_max_x - body_min_x + 1);
+      // Key light comes from the character's upper left (matching the studio
+      // paper-doll rig), so the soft cast blob shifts slightly right and
+      // towards the viewer on the floor plane.
+      shadow_cx = foot_center + body_width * 0.12F;
+      shadow_cy = static_cast<float>(bottom_y) - body_width * 0.015F;
+      shadow_rx = std::clamp(body_width * 0.84F, foot_width * 1.5F, width * 0.44F);
+      shadow_ry = std::clamp(shadow_rx * 0.25F, 11.0F, height * 0.088F);
+      has_shadow = true;
+    }
+  }
+  for (int y = 0; y < height; ++y) {
+    const std::size_t row = static_cast<std::size_t>(y) * width * 4U;
+    for (int x = 0; x < width; ++x) {
+      const std::size_t index = row + static_cast<std::size_t>(x) * 4U;
+      const std::uint32_t alpha = preview_rgba[index + 3U];
+      if (alpha == 255U) {
+        continue;
+      }
+      float background[4];
+      for (int channel = 0; channel < 4; ++channel) {
+        background[channel] = static_cast<float>(backdrop_rgba[index + channel]);
+      }
+      if (has_shadow) {
+        const float nx = (static_cast<float>(x) - shadow_cx) / shadow_rx;
+        const float ny = (static_cast<float>(y) - shadow_cy) / shadow_ry;
+        const float distance2 = nx * nx + ny * ny;
+        if (distance2 < 1.0F) {
+          const float falloff = 1.0F - distance2;
+          // Two layers: tight contact shadow under the boots plus a wider,
+          // softer ambient/cast pool on the flagstones.
+          const float tight = std::pow(falloff, 2.5F) * 0.54F;
+          const float broad = std::pow(falloff, 1.2F) * 0.34F;
+          const float factor = 1.0F - std::min(0.74F, tight + broad);
+          background[0] *= factor;
+          background[1] *= factor;
+          background[2] *= factor;
+        }
+      }
+      const float inverse = static_cast<float>(255U - alpha) / 255.0F;
+      const float source = static_cast<float>(alpha) / 255.0F;
+      for (int channel = 0; channel < 3; ++channel) {
+        preview_rgba[index + channel] = static_cast<std::uint8_t>(std::clamp(
+            static_cast<float>(preview_rgba[index + channel]) * source +
+                background[channel] * inverse + 0.5F,
+            0.0F, 255.0F));
+      }
+      preview_rgba[index + 3U] = 255U;
+    }
+  }
+}
+
 }  // namespace dao::viewer
