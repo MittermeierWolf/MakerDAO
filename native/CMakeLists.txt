@@ -100,6 +100,8 @@ add_library(dao_core STATIC
   src/content/campaign.cpp
   src/content/catalog.cpp
   src/content/chargen.cpp
+  src/content/content_overlay.cpp
+  src/content/mod_stack.cpp
   src/content/origins.cpp
   src/content/container.cpp
   src/content/resource_index.cpp
@@ -457,6 +459,7 @@ if(DAO_BUILD_TESTS)
   dao_add_test(physics-world)
   dao_add_test(room-layout)
   dao_add_test(content-index)
+  dao_add_test(mod-stack)
   dao_add_test(area-layout)
   dao_add_test(collision)
   dao_add_test(area-scene)
