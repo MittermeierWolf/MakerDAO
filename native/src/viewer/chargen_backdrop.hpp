@@ -46,6 +46,25 @@ class ChargenStage {
                             bool head_preset, double orbit_yaw, double fx_seconds,
                             std::vector<std::uint8_t>& out_rgba) const;
 
+  /// GPU path: rasterise the same stage with the headless Vulkan backend
+  /// (full-resolution, native to the display size). Returns false when no
+  /// Vulkan device is available (caller falls back to `render`). When
+  /// ``character_changed`` is true, cached GPU copies of the character meshes
+  /// are invalidated first (the live body vectors may be rewritten/reused).
+
+
+  /// Draw the stage directly into an already-open Vulkan/other Backend frame
+  /// (no readback, no CPU rasterisation). The camera is framed for a preview
+  /// viewport of ``preview_width`` x ``preview_height`` occupying the left of a
+  /// ``window_width`` x ``window_height`` framebuffer; the caller then draws
+  /// the 2D UI quads on top before resolving/presenting. Returns false when the
+  /// stage is not ready / dimensions are invalid.
+  [[nodiscard]] bool draw_to_backend(dao::render::Backend& backend,
+                                     const std::vector<PaperdollPart>& parts, int window_width,
+                                     int window_height, int preview_width, int preview_height,
+                                     bool head_preset, double orbit_yaw, double fx_seconds,
+                                     bool character_changed) const;
+
   [[nodiscard]] bool ready() const;
 
  private:

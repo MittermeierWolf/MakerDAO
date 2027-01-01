@@ -115,36 +115,55 @@ over the scene, no UI stretching/artifacts.
   40/32/23; torso 45.3/28.1/16.8 vs 50.8/34/16.1; p97 70.0 vs 69.3; max
   highlight 161 vs 146.
 
-## Performance
+## Performance and Vulkan rendering
 
-Software rasterisation cost scales with output pixels and the per-pixel cost is
-~300 ns single-threaded, so rendering the preview every frame at full window
-resolution was 25–35 ms at 1080p and 150–260 ms at 4K (25 fps / 6 fps, CPU
-bound). The preview is now **dirty-driven** and bounded:
+Software rasterisation scales with output pixels (~300 ns per pixel single
+threaded) and cannot hold 120 Hz at 1080p/4K or animate the idle pose. The
+Vulkan UI path now renders the stage **on the GPU directly into the swapchain
+frame**:
 
-- `ChargenStage` snapshots the static backdrop layer (room + its haze cards,
-  now capped to one card per emitter) colour+depth per camera view-projection
-  and restores it; the display grade runs from a 3x256 LUT.
-- `dao-game` re-renders the preview only when the character (`chargen_body_key`
-  — race/gender/class/background/preset/morph sliders), the screen's camera
-  preset (full body vs Appearance bust), the orbit yaw or the window size
-  actually changes. The character pose is frozen at its authored idle frame
-  (no per-frame skeletal advance), so **holding still does zero software work**:
-  the Vulkan overlay presents the cached preview texture at the display refresh
-  rate (120 Hz vsync) at 1080p and 4K alike, with near-idle CPU/GPU.
-- Internal raster height is capped at 1080 (`chargen_preview_internal_size`):
-  1080p is native, 4K is a 2x bilinear GPU upscale instead of 4x the pixels.
-  While orbiting with a mouse drag the cap drops to 640 for interactive
-  response, and one full-resolution frame is rendered on mouse-up.
-- Measured stage frames (`dao-chargen-shot`, 1172x1080): settled update
-  (appearance/selection change, cached backdrop) ~15.7 ms; backdrop miss
-  (camera change: room 28 ms + character/shadow ~12 ms) ~42 ms at 1080p; at
-  the 640 drag cap camera frames are ~10 ms. Idle frames cost 0 ms (no render).
-- In-game interaction frame counts: selection clicks/sliders pay one ~15 ms
-  update; orbit drags run at the 640 cap and settle to crisp 1080p on release.
-  The previous continuous idle breathing animation is deliberately frozen; a
-  GPU-rendered live stage (`VulkanBackend`) would allow animating it at 4K
-  without CPU rasterisation and is the follow-up for full fidelity.
+- `ChargenStage::draw_to_backend(backend, parts, window_w, window_h, preview_w,
+  preview_h, ...)` builds the same retail camera and draws the room, `fxe_*`
+  haze cards, contact shadow and skinned character into an already-open
+  `dao::render::Backend` frame, mapping the preview camera NDC into the left
+  `preview_w/window_w` fraction of the window. No CPU rasteriser, no readback
+  and no texture re-upload round trip.
+- `VulkanOverlay::present_quads_with_scene(...)` runs a scene callback after
+  `backend.begin_frame` and before the 2D UI quads. For chargen frames the
+  backend enables the engine post chain (`RenderSettings.post_process = true`,
+  bloom on, default gamma) so the HDR scene gets the calibrated display curve;
+  the 2D quads (`depth_test=false`, alpha) are deferred by `VulkanBackend` and
+  replayed after the post composite. UI chrome (`chrome_texture`, opaque panel
+  + transparent left field) and the dynamic text/icon overlay cache are drawn
+  over the post-processed 3D scene in the same frame. Menus without a scene
+  keep `post_process = false` (legacy 2D path).
+- `dao-game` now skips preview pixel generation on the Vulkan path entirely:
+  `update_chargen_preview` only advances the skinned idle clip and the haze
+  time (`dt`), and `build_chargen_gpu_quads` removed the base/preview texture
+  quads (only chrome + overlay remain). The character mesh cache is invalidated
+  via `Backend::mark_dynamic` when the body key changes (handles vector
+  address reuse); the shadow quad is rewritten as a dynamic mapped buffer each
+  frame. The stage is created before the GPU branch so the first frame works.
+- The idle breathing animation is back (it was frozen only while the software
+  path was continuous-rendering). Live Xvfb capture of
+  `dao-game … --activate --width 1920 --height 1080` shows the full Vulkan
+  frame at ~0.3 ms begin + ~0.8 ms submit/wait + ~0.8 ms resolve on the CPU
+  side, with the scene, post-chain look and UI quads all correct and no black
+  bars or readback.
+- The software path remains for non-Vulkan/SDL fallbacks and headless stills:
+  dirty-driven (render only on character/screen/orbit/size change), frozen idle
+  pose, backdrop cache per camera, 1080 internal cap (640 while dragging).
+  `dao-chargen-shot` keeps its software default and accepts
+  `DAO_CHARGEN_RENDERER=gpu` to exercise the GPU scene via a headless Vulkan
+  backend (post chain enabled) for QA/parity stills.
+
+The GPU scene uses the Vulkan legacy/post shaders with the character `_lc`
+light boost still applied; the software LUT grade is not applied on the GPU
+path because the Vulkan post chain performs the display transform (measured
+preview crop means `37/21/13` vs software `35/24/15`, highlights slightly
+hotter but the same dark warm balance). First use of the chargen stage uploads
+the room/character/fx textures and buffers once (~200 ms one-time hitch in the
+headless test); a preload during chargen entry is the remaining polish.
 
 ## Verification
 
@@ -158,7 +177,10 @@ bound). The preview is now **dirty-driven** and bounded:
   the scene, grounded character with contact shadow, correct race-relative
   heights and retail placement, and the dark/warm balance. Dwarf probe is
   env-gated (`DAO_CHARGEN_DWARF_PROBE=1`). `DAO_CHARGEN_PROFILE=1` prints the
-  per-stage timing breakdown used for the performance numbers above.
+  per-stage timing breakdown. The Vulkan path was verified live under Xvfb
+  (`xvfb-run -a -s "-screen 0 1920x1080x24" dao-game … --activate --width 1920
+  --height 1080`) with an `import` root capture showing the lit character in
+  the stone room behind the UI panel and no black bars.
 
 ## Remaining gaps
 

@@ -185,6 +185,7 @@ int main(int argc, char** argv) {
   }
   std::string portrait_key;
   dao::viewer::ChargenStage chargen_stage;
+  std::unique_ptr<dao::render::Backend> shot_gpu_backend;
   if (portrait_manager) {
     std::string stage_error;
     if (!chargen_stage.build(*portrait_manager, &stage_error)) {
@@ -326,12 +327,44 @@ int main(int argc, char** argv) {
                  static_cast<double>(shot_width) -
                  (dao::ui::kChargenStageWidth - dao::ui::kChargenPanelLeft) * shot_scale)));
       const int display_height = shot_height;
-      const auto [preview_width, preview_height] =
+      auto [preview_width, preview_height] =
           dao::viewer::chargen_preview_internal_size(display_width, display_height);
-      const bool preview_ok =
-          chargen_stage.ready() &&
-          chargen_stage.render(parts, preview_width, preview_height, chargen_bust, preview_orbit,
-                               0.0, preview);
+      bool preview_ok = false;
+      const bool use_gpu =
+          std::getenv("DAO_CHARGEN_RENDERER") != nullptr &&
+          std::string(std::getenv("DAO_CHARGEN_RENDERER")) == "gpu";
+      if (use_gpu && chargen_stage.ready()) {
+        if (!shot_gpu_backend) {
+          shot_gpu_backend = dao::render::create_vulkan_backend(nullptr);
+        }
+        if (shot_gpu_backend) {
+          dao::render::RenderSettings settings;
+          settings.post_process = true;
+          settings.framebuffer_effects = true;
+          settings.gamma = 0.5F;
+          shot_gpu_backend->set_render_settings(settings);
+          shot_gpu_backend->begin_frame(display_width, display_height,
+                                        dao::render::Color{0, 0, 0, 255});
+          if (chargen_stage.draw_to_backend(*shot_gpu_backend, parts, display_width,
+                                            display_height, display_width, display_height,
+                                            chargen_bust, preview_orbit, 0.0, true)) {
+            auto surface = shot_gpu_backend->resolve();
+            if (surface.width == display_width && surface.height == display_height &&
+                !surface.rgba.empty()) {
+              preview = std::move(surface.rgba);
+              preview_width = display_width;
+              preview_height = display_height;
+              preview_ok = true;
+            }
+          }
+        }
+      }
+      if (!preview_ok) {
+        preview_ok =
+            chargen_stage.ready() &&
+            chargen_stage.render(parts, preview_width, preview_height, chargen_bust,
+                                 preview_orbit, 0.0, preview);
+      }
       if (!preview_ok) {
         if (!dao::viewer::render_paperdoll(parts, preview_width, preview_height, preview, -0.25,
                                            chargen_bust, chargen_bust ? 0.0 : 0.15)) {

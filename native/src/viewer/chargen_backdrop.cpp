@@ -121,6 +121,15 @@ std::array<double, 3> posed_vertex(const std::vector<dao::render::Mat4>* palette
 
 }  // namespace
 
+struct StageCamera {
+  std::array<double, 3> forward{0.0, 0.0, 1.0};
+  std::array<double, 3> target{0.0, 0.0, 0.0};
+  std::array<double, 3> eye{0.0, 0.0, 0.0};
+  std::array<double, 3> look_point{0.0, 0.0, 1.0};
+  Mat4 vp{};
+  double distance = 0.0;
+};
+
 struct ChargenStage::Impl {
   bool ready = false;
   std::vector<dao::render::MeshData> meshes;
@@ -133,8 +142,7 @@ struct ChargenStage::Impl {
   dao::render::WorldLighting character_lighting{};
   dao::render::Texture shadow_texture;
   dao::render::MeshData shadow_mesh;
-  // Cached static room layer for the current camera (colour + depth), so
-  // animation/hover frames only rasterise the live character, shadow and fx.
+  // Cached static room layer for the software fallback (colour + depth).
   bool room_cache_valid = false;
   std::array<float, 16> room_cache_vp{};
   double room_cache_fx_time = 0.0;
@@ -144,8 +152,351 @@ struct ChargenStage::Impl {
   std::array<double, 3> char_position_area{0.0, 0.0, 0.0};
   std::array<double, 4> char_orientation{0.0, 0.0, 0.0, 1.0};
   Mat4 char_world{};
+
+  [[nodiscard]] StageCamera compute_camera(const std::vector<PaperdollPart>& parts, int width,
+                                           int height, bool head_preset,
+                                           double orbit_yaw) const;
+  bool update_shadow(const std::vector<PaperdollPart>& parts, const StageCamera& cam);
+  void draw_room(dao::render::Backend& backend, const StageCamera& cam) const;
+  void draw_shadow(dao::render::Backend& backend, const StageCamera& cam) const;
+  void draw_character(dao::render::Backend& backend,
+                      const std::vector<PaperdollPart>& parts, const StageCamera& cam,
+                      bool character_changed) const;
+  void draw_fx(dao::render::Backend& backend, const StageCamera& cam, double fx_seconds) const;
+  static void apply_grade(std::vector<std::uint8_t>& out_rgba);
 };
 
+StageCamera ChargenStage::Impl::compute_camera(const std::vector<PaperdollPart>& parts, int width,
+                                              int height, bool head_preset,
+                                              double orbit_yaw) const {
+  StageCamera cam;
+  const Mat4& world = char_world;
+  const std::array<double, 3> char_pos{world.m[12], world.m[13], world.m[14]};
+  const std::array<double, 3> world_up{0.0, 1.0, 0.0};
+  const double pitch = std::abs(kCameraPitchDegrees) * kPi / 180.0;
+  // Retail GUIPaperdollScene camera: orbit yaw 150 deg (2.618 rad) around the
+  // stage, 10 deg down pitch (same Y-up orbit the viewer uses for its derived
+  // retail camera probe: forward = (sin yaw * cos p, -sin p, -cos yaw * cos p)).
+  constexpr double kCameraYaw = 2.618;
+  std::array<double, 3> forward{std::sin(kCameraYaw) * std::cos(pitch), -std::sin(pitch),
+                                -std::cos(kCameraYaw) * std::cos(pitch)};
+  std::array<double, 3> target;
+  double distance = 0.0;
+  double shift = 0.0;
+  const double fov_degrees = kCameraFovDegrees;
+  const double aspect = static_cast<double>(width) / static_cast<double>(height);
+
+  if (head_preset) {
+    // Head/bust close-up: locate the posed head bounds in world space.
+    bool have_head = false;
+    double lo[3] = {1.0e9, 1.0e9, 1.0e9};
+    double hi[3] = {-1.0e9, -1.0e9, -1.0e9};
+    auto grow = [&](const std::array<double, 3>& p) {
+      for (int axis = 0; axis < 3; ++axis) {
+        lo[axis] = std::min(lo[axis], p[axis]);
+        hi[axis] = std::max(hi[axis], p[axis]);
+      }
+    };
+    const auto& body_part = parts.front();
+    if (body_part.meshes != nullptr && body_part.items != nullptr &&
+        body_part.meshes->size() == body_part.items->size()) {
+      for (std::size_t index = 0; index < body_part.meshes->size(); ++index) {
+        const auto& source_item = (*body_part.items)[index];
+        const std::string name =
+            lower_text(source_item.debug_name != nullptr ? source_item.debug_name : "");
+        if (!is_head_material(name)) {
+          continue;
+        }
+        for (const auto& vertex : (*body_part.meshes)[index].vertices) {
+          grow(posed_vertex(body_part.palette, vertex, body_part.model, world));
+        }
+        have_head = true;
+      }
+    }
+    double head_height = 0.28;
+    std::array<double, 3> head_center{char_pos[0], char_pos[1] + 1.62, char_pos[2]};
+    if (have_head && hi[1] > lo[1]) {
+      head_height = hi[1] - lo[1];
+      for (int axis = 0; axis < 3; ++axis) {
+        head_center[axis] = 0.5 * (lo[axis] + hi[axis]);
+      }
+    } else {
+      // Fallback: body bounds top quarter.
+      double blo[3] = {1.0e9, 1.0e9, 1.0e9};
+      double bhi[3] = {-1.0e9, -1.0e9, -1.0e9};
+      for (const auto& part : parts) {
+        if (part.meshes == nullptr || part.meshes->empty()) {
+          continue;
+        }
+        for (std::size_t index = 0; index < part.meshes->size(); ++index) {
+          for (const auto& vertex : (*part.meshes)[index].vertices) {
+            const auto p = posed_vertex(part.palette, vertex, part.model, world);
+            for (int axis = 0; axis < 3; ++axis) {
+              blo[axis] = std::min(blo[axis], p[axis]);
+              bhi[axis] = std::max(bhi[axis], p[axis]);
+            }
+          }
+        }
+      }
+      if (bhi[1] > blo[1]) {
+        head_center = {0.5 * (blo[0] + bhi[0]), bhi[1] - 0.11 * (bhi[1] - blo[1]),
+                       0.5 * (blo[2] + bhi[2])};
+        head_height = 0.28;
+      }
+    }
+    // Bust framing scale matches the phase-170 panel (head height * 1.86,
+    // ~1.27 m visible) so head/shoulders/upper chest fill the wider preview
+    // with margins beside both pauldrons.
+    const double half_height = head_height * 1.86 * 1.02;
+    distance = half_height / std::tan(0.5 * fov_degrees * kPi / 180.0);
+    target = {head_center[0], head_center[1] - head_height * 0.26, head_center[2]};
+  } else {
+    const double half_height = kCharGenSubjectHeight * 0.5;
+    distance = half_height / std::tan(0.5 * fov_degrees * kPi / 180.0) * kBodyFitMargin;
+    target = {char_pos[0], char_pos[1] + half_height + kBodyLookUp, char_pos[2]};
+    const double visible_height = 2.0 * distance * std::tan(0.5 * fov_degrees * kPi / 180.0);
+    const double half_width = 0.5 * visible_height * aspect;
+    shift = (1.0 - 2.0 * kBodyCenterFraction) * half_width;
+  }
+
+  if (std::abs(orbit_yaw) > 1e-6) {
+    forward = rotate_y(forward, orbit_yaw);
+    const std::array<double, 3> pivot{char_pos[0], 0.0, char_pos[2]};
+    const std::array<double, 3> offset_target{target[0] - pivot[0], 0.0, target[2] - pivot[2]};
+    const auto rotated_target = rotate_y(offset_target, orbit_yaw);
+    target[0] = pivot[0] + rotated_target[0];
+    target[2] = pivot[2] + rotated_target[2];
+  }
+  const auto right = normalise(cross(forward, world_up));
+  std::array<double, 3> eye{target[0] - forward[0] * distance, target[1] - forward[1] * distance,
+                            target[2] - forward[2] * distance};
+  if (shift != 0.0) {
+    const double lateral = shift;
+    eye[0] += lateral * right[0];
+    eye[1] += lateral * right[1];
+    eye[2] += lateral * right[2];
+  }
+  // The retail camera keeps its fixed orientation while sliding along its
+  // right rail; it does NOT re-aim at the subject (re-aiming cancels the
+  // off-centre composition). Build the view from eye + forward.
+  const std::array<double, 3> look_point{eye[0] + forward[0], eye[1] + forward[1],
+                                         eye[2] + forward[2]};
+  const auto view = make_look_at(eye, look_point, world_up);
+  const auto projection = make_perspective(fov_degrees * kPi / 180.0, aspect, 0.1, 200.0);
+  cam.forward = forward;
+  cam.target = target;
+  cam.eye = eye;
+  cam.look_point = look_point;
+  cam.vp = Mat4::multiply(projection, view);
+  cam.distance = distance;
+  return cam;
+}
+
+bool ChargenStage::Impl::update_shadow(const std::vector<PaperdollPart>& parts,
+                                       const StageCamera& cam) {
+  (void)cam;
+  if (parts.empty() || parts.front().meshes == nullptr || parts.front().items == nullptr ||
+      parts.front().meshes->size() != parts.front().items->size() ||
+      parts.front().meshes->empty()) {
+    return false;
+  }
+  const Mat4& world = char_world;
+  const std::array<double, 3> char_pos{world.m[12], world.m[13], world.m[14]};
+  const auto& body_part = parts.front();
+  double min_y = 1.0e9;
+  posed_scratch.clear();
+  std::size_t posed_count = 0;
+  for (std::size_t index = 0; index < body_part.meshes->size(); ++index) {
+    posed_count += (*body_part.meshes)[index].vertices.size();
+  }
+  posed_scratch.reserve(posed_count);
+  for (std::size_t index = 0; index < body_part.meshes->size(); ++index) {
+    for (const auto& vertex : (*body_part.meshes)[index].vertices) {
+      const auto p = posed_vertex(body_part.palette, vertex, body_part.model, world);
+      min_y = std::min(min_y, p[1]);
+      posed_scratch.push_back(p);
+    }
+  }
+  double lo_x = 1.0e9, hi_x = -1.0e9, lo_z = 1.0e9, hi_z = -1.0e9;
+  bool have_feet = false;
+  for (const auto& p : posed_scratch) {
+    if (p[1] > min_y + 0.20) {
+      continue;
+    }
+    lo_x = std::min(lo_x, p[0]);
+    hi_x = std::max(hi_x, p[0]);
+    lo_z = std::min(lo_z, p[2]);
+    hi_z = std::max(hi_z, p[2]);
+    have_feet = true;
+  }
+  if (!have_feet) {
+    return false;
+  }
+  const double cx = 0.5 * (lo_x + hi_x);
+  const double cz = 0.5 * (lo_z + hi_z);
+  const double rx = std::clamp(0.5 * (hi_x - lo_x) * 1.55 + 0.09, 0.26, 0.52);
+  const double rz = std::clamp(0.5 * (hi_z - lo_z) * 1.55 + 0.07, 0.22, 0.40);
+  // The warm key light sits front-left of the stage: the cast blob shifts
+  // slightly toward the opposite side.
+  std::array<double, 3> shadow_dir{0.55, 0.0, -0.45};
+  if (character_lighting.count > 0) {
+    const auto& key = character_lighting.lights[static_cast<std::size_t>(
+        character_lighting.count - 1)];
+    const double dx = char_pos[0] - key.position[0];
+    const double dz = char_pos[2] - key.position[2];
+    const double len = std::hypot(dx, dz);
+    if (len > 1e-3) {
+      shadow_dir = {dx / len, 0.0, dz / len};
+    }
+  }
+  const double scx = cx + shadow_dir[0] * 0.16;
+  const double scz = cz + shadow_dir[2] * 0.16;
+  const double floor_y = std::max(min_y, char_pos[1]) + 0.008;
+  const float corners[4][3] = {
+      {static_cast<float>(scx - rx), static_cast<float>(floor_y),
+       static_cast<float>(scz - rz)},
+      {static_cast<float>(scx + rx), static_cast<float>(floor_y),
+       static_cast<float>(scz - rz)},
+      {static_cast<float>(scx - rx), static_cast<float>(floor_y),
+       static_cast<float>(scz + rz)},
+      {static_cast<float>(scx + rx), static_cast<float>(floor_y),
+       static_cast<float>(scz + rz)}};
+  const float uvs[4][2] = {{0.0F, 0.0F}, {1.0F, 0.0F}, {0.0F, 1.0F}, {1.0F, 1.0F}};
+  shadow_mesh.vertices.clear();
+  shadow_mesh.indices = {0, 1, 2, 2, 1, 3};
+  for (int corner = 0; corner < 4; ++corner) {
+    dao::render::Vertex vertex;
+    vertex.px = corners[corner][0];
+    vertex.py = corners[corner][1];
+    vertex.pz = corners[corner][2];
+    vertex.nx = 0.0F;
+    vertex.ny = 1.0F;
+    vertex.nz = 0.0F;
+    vertex.u = uvs[corner][0];
+    vertex.v = uvs[corner][1];
+    shadow_mesh.vertices.push_back(vertex);
+  }
+  return true;
+}
+
+void ChargenStage::Impl::draw_room(dao::render::Backend& backend, const StageCamera& cam) const {
+  for (const auto& stored : room_items) {
+    dao::render::DrawItem item = stored;
+    item.transform = cam.vp;
+    item.view_position[0] = static_cast<float>(cam.eye[0]);
+    item.view_position[1] = static_cast<float>(cam.eye[1]);
+    item.view_position[2] = static_cast<float>(cam.eye[2]);
+    item.view_position[3] = 1.0F;
+    backend.draw(item);
+  }
+}
+
+void ChargenStage::Impl::draw_shadow(dao::render::Backend& backend,
+                                     const StageCamera& cam) const {
+  if (shadow_mesh.vertices.empty()) {
+    return;
+  }
+  backend.mark_dynamic(shadow_mesh);
+  dao::render::DrawItem shadow;
+  shadow.mesh = &shadow_mesh;
+  shadow.texture = &shadow_texture;
+  shadow.transform = cam.vp;
+  shadow.lit = false;
+  shadow.world_lit = false;
+  shadow.depth_test = true;
+  shadow.alpha_test = false;
+  shadow.blend = dao::render::Blend::Alpha;
+  shadow.colour = dao::render::Color{0, 0, 0, 255};
+  shadow.debug_name = "chargen_shadow";
+  backend.draw(shadow);
+}
+
+void ChargenStage::Impl::draw_character(dao::render::Backend& backend,
+                                        const std::vector<PaperdollPart>& parts,
+                                        const StageCamera& cam, bool character_changed) const {
+  const Mat4& world = char_world;
+  for (const auto& part : parts) {
+    if (part.meshes == nullptr || part.items == nullptr ||
+        part.meshes->size() != part.items->size() || part.meshes->empty()) {
+      continue;
+    }
+    const Mat4 part_world = Mat4::multiply(world, part.model);
+    const Mat4 combined = Mat4::multiply(cam.vp, part_world);
+    Mat4 normal_matrix = part_world;
+    normal_matrix.m[12] = 0.0F;
+    normal_matrix.m[13] = 0.0F;
+    normal_matrix.m[14] = 0.0F;
+    for (std::size_t index = 0; index < part.meshes->size(); ++index) {
+      if (character_changed) {
+        backend.mark_dynamic((*part.meshes)[index]);
+      }
+      dao::render::DrawItem item = (*part.items)[index];
+      item.mesh = &(*part.meshes)[index];
+      item.transform = combined;
+      item.normals = normal_matrix;
+      item.lit = true;
+      item.world_lit = true;
+      item.world = part_world;
+      item.lighting = character_lighting;
+      item.lightmap = nullptr;
+      item.lightmapped = false;
+      item.depth_test = true;
+      item.blend = dao::render::Blend::Opaque;
+      item.alpha_test = (*part.items)[index].alpha_test;
+      item.palette =
+          part.palette != nullptr && !part.palette->empty() ? part.palette->data() : nullptr;
+      item.palette_size = part.palette != nullptr ? static_cast<int>(part.palette->size()) : 0;
+      item.glow[0] = item.glow[1] = item.glow[2] = item.glow[3] = 0.0F;
+      apply_stage_fog(item, fog);
+      item.view_position[0] = static_cast<float>(cam.eye[0]);
+      item.view_position[1] = static_cast<float>(cam.eye[1]);
+      item.view_position[2] = static_cast<float>(cam.eye[2]);
+      item.view_position[3] = 1.0F;
+      if (item.debug_name == nullptr) {
+        item.debug_name = "character";
+      }
+      backend.draw(item);
+    }
+  }
+}
+
+void ChargenStage::Impl::draw_fx(dao::render::Backend& backend, const StageCamera& cam,
+                                 double fx_seconds) const {
+  draw_fx_cards(backend, cam.vp, cam.eye, cam.look_point, fx_instances,
+                const_cast<std::map<std::string, FxKind>&>(fx_kinds),
+                const_cast<std::map<std::string, dao::render::Texture>&>(fx_textures),
+                fx_seconds);
+}
+
+void ChargenStage::Impl::apply_grade(std::vector<std::uint8_t>& out_rgba) {
+  // Low-key display grade calibrated against the retail chargen still: lift the
+  // dark stone floor/wall to the retail midtones, warm the stone/skin balance
+  // and keep the chamber corners falling off into shadow.
+  constexpr float kExposure = 0.90F;
+  constexpr float kGamma = 0.86F;
+  static const auto grade_lut = [] {
+    constexpr float gains[3] = {1.08F, 1.00F, 0.86F};
+    std::array<std::array<std::uint8_t, 256>, 3> table{};
+    for (std::size_t channel = 0; channel < 3; ++channel) {
+      for (int value = 0; value < 256; ++value) {
+        float linear = std::clamp(static_cast<float>(value) / 255.0F * kExposure, 0.0F, 1.0F);
+        linear = std::pow(linear, kGamma) * gains[channel];
+        table[channel][static_cast<std::size_t>(value)] =
+            static_cast<std::uint8_t>(std::clamp(linear * 255.0F, 0.0F, 255.0F));
+      }
+    }
+    return table;
+  }();
+  for (std::size_t index = 0; index + 3U < out_rgba.size(); index += 4U) {
+    const std::uint8_t r = out_rgba[index];
+    const std::uint8_t g = out_rgba[index + 1U];
+    const std::uint8_t b = out_rgba[index + 2U];
+    out_rgba[index] = grade_lut[0][r];
+    out_rgba[index + 1U] = grade_lut[1][g];
+    out_rgba[index + 2U] = grade_lut[2][b];
+    out_rgba[index + 3U] = 255U;
+  }
+}
 std::array<int, 2> chargen_preview_internal_size(int display_width, int display_height,
                                                   int max_height) {
   if (display_width <= 0 || display_height <= 0) {
@@ -290,12 +641,6 @@ bool ChargenStage::build(const ResourceManager& manager, std::string* error) {
   }
   if (accumulator.batches.empty()) {
     return fail("char_stage has no room geometry");
-  }
-  // Haze cards are cheap-looking but very expensive at high resolution; keep
-  // enough of each emitter's puff cloud for the retail wisp without stacking
-  // dozens of full-screen alpha quads per software frame.
-  for (auto& fx : impl_->fx_instances) {
-    fx.particle_count = std::min(fx.particle_count, 1);
   }
 
   std::size_t tinted = 0;
@@ -475,373 +820,64 @@ bool ChargenStage::render(const std::vector<PaperdollPart>& parts, int width, in
   if (!impl_->ready || width <= 0 || height <= 0 || parts.empty()) {
     return false;
   }
-  const bool profile = std::getenv("DAO_CHARGEN_PROFILE") != nullptr;
-  auto stamp = [&] { return std::chrono::steady_clock::now(); };
-  auto t_start = stamp();
-  const Mat4& world = impl_->char_world;
-  const std::array<double, 3> char_pos{world.m[12], world.m[13], world.m[14]};
-  const std::array<double, 3> world_up{0.0, 1.0, 0.0};
-  const double pitch = std::abs(kCameraPitchDegrees) * kPi / 180.0;
-  // Retail GUIPaperdollScene camera: orbit yaw 150 deg (2.618 rad) around the
-  // stage, 10 deg down pitch (same Y-up orbit the viewer uses for its derived
-  // retail camera probe: forward = (sin yaw * cos p, -sin p, -cos yaw * cos p)).
-  constexpr double kCameraYaw = 2.618;
-  std::array<double, 3> forward{std::sin(kCameraYaw) * std::cos(pitch), -std::sin(pitch),
-                                -std::cos(kCameraYaw) * std::cos(pitch)};
-  std::array<double, 3> target;
-  double distance = 0.0;
-  double shift = 0.0;
-  const double fov_degrees = kCameraFovDegrees;
-  const double aspect = static_cast<double>(width) / static_cast<double>(height);
-
-  if (head_preset) {
-    // Head/bust close-up: locate the posed head bounds in world space.
-    bool have_head = false;
-    double lo[3] = {1.0e9, 1.0e9, 1.0e9};
-    double hi[3] = {-1.0e9, -1.0e9, -1.0e9};
-    auto grow = [&](const std::array<double, 3>& p) {
-      for (int axis = 0; axis < 3; ++axis) {
-        lo[axis] = std::min(lo[axis], p[axis]);
-        hi[axis] = std::max(hi[axis], p[axis]);
-      }
-    };
-    const auto& body_part = parts.front();
-    if (body_part.meshes != nullptr && body_part.items != nullptr &&
-        body_part.meshes->size() == body_part.items->size()) {
-      for (std::size_t index = 0; index < body_part.meshes->size(); ++index) {
-        const auto& source_item = (*body_part.items)[index];
-        const std::string name =
-            lower_text(source_item.debug_name != nullptr ? source_item.debug_name : "");
-        if (!is_head_material(name)) {
-          continue;
-        }
-        for (const auto& vertex : (*body_part.meshes)[index].vertices) {
-          grow(posed_vertex(body_part.palette, vertex, body_part.model, world));
-        }
-        have_head = true;
-      }
-    }
-    double head_height = 0.28;
-    std::array<double, 3> head_center{char_pos[0], char_pos[1] + 1.62, char_pos[2]};
-    if (have_head && hi[1] > lo[1]) {
-      head_height = hi[1] - lo[1];
-      for (int axis = 0; axis < 3; ++axis) {
-        head_center[axis] = 0.5 * (lo[axis] + hi[axis]);
-      }
-    } else {
-      // Fallback: body bounds top quarter.
-      double blo[3] = {1.0e9, 1.0e9, 1.0e9};
-      double bhi[3] = {-1.0e9, -1.0e9, -1.0e9};
-      for (const auto& part : parts) {
-        if (part.meshes == nullptr || part.meshes->empty()) {
-          continue;
-        }
-        for (std::size_t index = 0; index < part.meshes->size(); ++index) {
-          for (const auto& vertex : (*part.meshes)[index].vertices) {
-            const auto p = posed_vertex(part.palette, vertex, part.model, world);
-            for (int axis = 0; axis < 3; ++axis) {
-              blo[axis] = std::min(blo[axis], p[axis]);
-              bhi[axis] = std::max(bhi[axis], p[axis]);
-            }
-          }
-        }
-      }
-      if (bhi[1] > blo[1]) {
-        head_center = {0.5 * (blo[0] + bhi[0]), bhi[1] - 0.11 * (bhi[1] - blo[1]),
-                       0.5 * (blo[2] + bhi[2])};
-        head_height = 0.28;
-      }
-    }
-    // Bust framing scale matches the phase-170 panel (head height * 1.86,
-    // ~1.27 m visible) so head/shoulders/upper chest fill the wider preview
-    // with margins beside both pauldrons.
-    const double half_height = head_height * 1.86 * 1.02;
-    distance = half_height / std::tan(0.5 * fov_degrees * kPi / 180.0);
-    target = {head_center[0], head_center[1] - head_height * 0.26, head_center[2]};
-  } else {
-    const double half_height = kCharGenSubjectHeight * 0.5;
-    distance = half_height / std::tan(0.5 * fov_degrees * kPi / 180.0) * kBodyFitMargin;
-    target = {char_pos[0], char_pos[1] + half_height + kBodyLookUp, char_pos[2]};
-    // Keep the character centre at kBodyCenterFraction of the preview viewport
-    // at any aspect ratio; the slide scales with the visible width so the
-    // composition stays right-of-centre as the 3D area widens.
-    const double visible_height = 2.0 * distance * std::tan(0.5 * fov_degrees * kPi / 180.0);
-    const double half_width = 0.5 * visible_height * aspect;
-    shift = (1.0 - 2.0 * kBodyCenterFraction) * half_width;
-  }
-
-  // Camera orbit (drag): rotate the view around the character's vertical axis.
-  if (std::abs(orbit_yaw) > 1e-6) {
-    forward = rotate_y(forward, orbit_yaw);
-    const std::array<double, 3> pivot{char_pos[0], 0.0, char_pos[2]};
-    const std::array<double, 3> offset_target{target[0] - pivot[0], 0.0, target[2] - pivot[2]};
-    const auto rotated_target = rotate_y(offset_target, orbit_yaw);
-    target[0] = pivot[0] + rotated_target[0];
-    target[2] = pivot[2] + rotated_target[2];
-  }
-  const auto right = normalise(cross(forward, world_up));
-  std::array<double, 3> eye{target[0] - forward[0] * distance, target[1] - forward[1] * distance,
-                            target[2] - forward[2] * distance};
-  if (shift != 0.0) {
-    // Retail `cameraTargetPosition -= shift * XAxis` with shift = -0.7 moves
-    // the camera 0.7 m along its right axis so the subject sits left of the
-    // full-screen centre, which lands in our preview rect.
-    const double lateral = shift;
-    eye[0] += lateral * right[0];
-    eye[1] += lateral * right[1];
-    eye[2] += lateral * right[2];
-  }
-  // The retail camera keeps its fixed orientation while sliding along its
-  // right rail; it does NOT re-aim at the subject (re-aiming cancels the
-  // off-centre composition). Build the view from eye + forward.
-  const std::array<double, 3> look_point{eye[0] + forward[0], eye[1] + forward[1],
-                                         eye[2] + forward[2]};
-  const auto view = make_look_at(eye, look_point, world_up);
-  Mat4 vp;
-  const auto projection = make_perspective(fov_degrees * kPi / 180.0, aspect, 0.1, 200.0);
-  vp = Mat4::multiply(projection, view);
-
-  if (std::getenv("DAO_CHARGEN_BACKDROP_DEBUG") != nullptr) {
-    std::fprintf(stderr, "chargen camera: %s eye %.2f %.2f %.2f target %.2f %.2f %.2f "
-                 "dist %.3f fov %.1f state_world %.2f %.2f %.2f\n",
-                 head_preset ? "head" : "body", eye[0], eye[1], eye[2], target[0],
-                 target[1], target[2], distance, fov_degrees, char_pos[0], char_pos[1],
-                 char_pos[2]);
-  }
-  auto t_geom = stamp();
+  const StageCamera cam =
+      impl_->compute_camera(parts, width, height, head_preset, orbit_yaw);
   dao::render::SoftwareBackend backend;
   backend.begin_frame(width, height, dao::render::Color{6, 5, 4, 255});
-  auto t_begin = stamp();
-  const std::array<double, 3> eye_render = eye;
-  const std::array<double, 3> target_render = look_point;
-  // Static room (lightmapped stone chamber + `_ll` stage lights + fog).
   std::array<float, 16> current_vp{};
-  std::copy(std::begin(vp.m), std::end(vp.m), current_vp.begin());
-  const bool cache_hit = impl_->room_cache_valid && impl_->room_cache_vp == current_vp &&
-                         impl_->room_cache_fx_time == fx_seconds &&
-                         backend.restore_state(impl_->room_cache_color,
-                                               impl_->room_cache_depth);
+  std::copy(std::begin(cam.vp.m), std::end(cam.vp.m), current_vp.begin());
+  const bool cache_hit =
+      impl_->room_cache_valid && impl_->room_cache_vp == current_vp &&
+      impl_->room_cache_fx_time == fx_seconds &&
+      backend.restore_state(impl_->room_cache_color, impl_->room_cache_depth);
   if (!cache_hit) {
-    // Static backdrop layer: room + its haze cards. The haze time is part of the
-    // key, so a frozen animation frame is rasterised once per camera and reused.
-    for (const auto& stored : impl_->room_items) {
-      dao::render::DrawItem item = stored;
-      item.transform = vp;
-      item.view_position[0] = static_cast<float>(eye_render[0]);
-      item.view_position[1] = static_cast<float>(eye_render[1]);
-      item.view_position[2] = static_cast<float>(eye_render[2]);
-      item.view_position[3] = 1.0F;
-      backend.draw(item);
-    }
-    auto t_beforefx = stamp();
-    draw_fx_cards(backend, vp, eye_render, target_render, impl_->fx_instances,
-                  const_cast<std::map<std::string, FxKind>&>(impl_->fx_kinds),
-                  const_cast<std::map<std::string, dao::render::Texture>&>(impl_->fx_textures),
-                  fx_seconds);
-    auto t_afterfx = stamp();
+    impl_->draw_room(backend, cam);
+    impl_->draw_fx(backend, cam, fx_seconds);
     backend.flush();
-    auto t_flush = stamp();
     impl_->room_cache_vp = current_vp;
     impl_->room_cache_fx_time = fx_seconds;
     backend.save_state(impl_->room_cache_color, impl_->room_cache_depth);
     impl_->room_cache_valid = true;
-    if (profile) {
-      auto msx = [](auto a, auto b) {
-        return std::chrono::duration<double, std::milli>(b - a).count();
-      };
-      std::fprintf(stderr, "  miss: begin %.2f roomqueue+fx %.2f flush %.2f save %.2f\n",
-                   msx(t_geom, t_begin), msx(t_begin, t_beforefx), msx(t_afterfx, t_flush),
-                   msx(t_flush, stamp()));
-      (void)t_afterfx;
-    }
   }
-  auto t_cache = stamp();
-  // Floor contact/cast shadow from the posed body's foot band.
-  if (!parts.empty() && parts.front().meshes != nullptr && parts.front().items != nullptr &&
-      parts.front().meshes->size() == parts.front().items->size() &&
-      !parts.front().meshes->empty()) {
-    const auto& body_part = parts.front();
-    double min_y = 1.0e9;
-    impl_->posed_scratch.clear();
-    std::size_t posed_count = 0;
-    for (std::size_t index = 0; index < body_part.meshes->size(); ++index) {
-      posed_count += (*body_part.meshes)[index].vertices.size();
-    }
-    impl_->posed_scratch.reserve(posed_count);
-    for (std::size_t index = 0; index < body_part.meshes->size(); ++index) {
-      for (const auto& vertex : (*body_part.meshes)[index].vertices) {
-        const auto p = posed_vertex(body_part.palette, vertex, body_part.model, world);
-        min_y = std::min(min_y, p[1]);
-        impl_->posed_scratch.push_back(p);
-      }
-    }
-    double lo_x = 1.0e9, hi_x = -1.0e9, lo_z = 1.0e9, hi_z = -1.0e9;
-    bool have_feet = false;
-    for (const auto& p : impl_->posed_scratch) {
-      if (p[1] > min_y + 0.20) {
-        continue;
-      }
-      lo_x = std::min(lo_x, p[0]);
-      hi_x = std::max(hi_x, p[0]);
-      lo_z = std::min(lo_z, p[2]);
-      hi_z = std::max(hi_z, p[2]);
-      have_feet = true;
-    }
-    if (have_feet) {
-      const double cx = 0.5 * (lo_x + hi_x);
-      const double cz = 0.5 * (lo_z + hi_z);
-      const double rx = std::clamp(0.5 * (hi_x - lo_x) * 1.55 + 0.09, 0.26, 0.52);
-      const double rz = std::clamp(0.5 * (hi_z - lo_z) * 1.55 + 0.07, 0.22, 0.40);
-      // The warm key light sits front-left of the stage: the cast blob shifts
-      // slightly toward the opposite side.
-      std::array<double, 3> shadow_dir{0.55, 0.0, -0.45};
-      if (impl_->character_lighting.count > 0) {
-        const auto& key =
-            impl_->character_lighting.lights[static_cast<std::size_t>(
-                impl_->character_lighting.count - 1)];
-        const double dx = char_pos[0] - key.position[0];
-        const double dz = char_pos[2] - key.position[2];
-        const double len = std::hypot(dx, dz);
-        if (len > 1e-3) {
-          shadow_dir = {dx / len, 0.0, dz / len};
-        }
-      }
-      const double scx = cx + shadow_dir[0] * 0.16;
-      const double scz = cz + shadow_dir[2] * 0.16;
-      const double floor_y = std::max(min_y, char_pos[1]) + 0.008;
-      if (std::getenv("DAO_CHARGEN_BACKDROP_DEBUG") != nullptr) {
-        static bool printed_shadow = false;
-        if (!printed_shadow) {
-          printed_shadow = true;
-          std::fprintf(stderr,
-                       "chargen shadow: min_y %.3f floor_y %.3f centre %.2f %.2f rx %.2f rz %.2f\n",
-                       min_y, floor_y, scx, scz, rx, rz);
-        }
-      }
-      const float corners[4][3] = {
-          {static_cast<float>(scx - rx), static_cast<float>(floor_y),
-           static_cast<float>(scz - rz)},
-          {static_cast<float>(scx + rx), static_cast<float>(floor_y),
-           static_cast<float>(scz - rz)},
-          {static_cast<float>(scx - rx), static_cast<float>(floor_y),
-           static_cast<float>(scz + rz)},
-          {static_cast<float>(scx + rx), static_cast<float>(floor_y),
-           static_cast<float>(scz + rz)}};
-      const float uvs[4][2] = {{0.0F, 0.0F}, {1.0F, 0.0F}, {0.0F, 1.0F}, {1.0F, 1.0F}};
-      impl_->shadow_mesh.vertices.clear();
-      impl_->shadow_mesh.indices = {0, 1, 2, 2, 1, 3};
-      for (int corner = 0; corner < 4; ++corner) {
-        dao::render::Vertex vertex;
-        vertex.px = corners[corner][0];
-        vertex.py = corners[corner][1];
-        vertex.pz = corners[corner][2];
-        vertex.nx = 0.0F;
-        vertex.ny = 1.0F;
-        vertex.nz = 0.0F;
-        vertex.u = uvs[corner][0];
-        vertex.v = uvs[corner][1];
-        impl_->shadow_mesh.vertices.push_back(vertex);
-      }
-      dao::render::DrawItem shadow;
-      shadow.mesh = &impl_->shadow_mesh;
-      shadow.texture = &impl_->shadow_texture;
-      shadow.transform = vp;
-      shadow.lit = false;
-      shadow.world_lit = false;
-      shadow.depth_test = true;
-      shadow.alpha_test = false;
-      shadow.blend = dao::render::Blend::Alpha;
-      shadow.colour = dao::render::Color{0, 0, 0, 255};
-      shadow.debug_name = "chargen_shadow";
-      backend.draw(shadow);
-    }
-  }
-  // Live character (and attached sheathed weapons) inside the same scene.
-  for (const auto& part : parts) {
-    if (part.meshes == nullptr || part.items == nullptr ||
-        part.meshes->size() != part.items->size() || part.meshes->empty()) {
-      continue;
-    }
-    const Mat4 part_world = Mat4::multiply(world, part.model);
-    const Mat4 combined = Mat4::multiply(vp, part_world);
-    Mat4 normal_matrix = part_world;
-    normal_matrix.m[12] = 0.0F;
-    normal_matrix.m[13] = 0.0F;
-    normal_matrix.m[14] = 0.0F;
-    for (std::size_t index = 0; index < part.meshes->size(); ++index) {
-      dao::render::DrawItem item = (*part.items)[index];
-      item.mesh = &(*part.meshes)[index];
-      item.transform = combined;
-      item.normals = normal_matrix;
-      item.lit = true;
-      item.world_lit = true;
-      item.world = part_world;
-      item.lighting = impl_->character_lighting;
-      item.lightmap = nullptr;
-      item.lightmapped = false;
-      item.depth_test = true;
-      item.blend = dao::render::Blend::Opaque;
-      item.alpha_test = (*part.items)[index].alpha_test;
-      item.palette =
-          part.palette != nullptr && !part.palette->empty() ? part.palette->data() : nullptr;
-      item.palette_size = part.palette != nullptr ? static_cast<int>(part.palette->size()) : 0;
-      item.glow[0] = item.glow[1] = item.glow[2] = item.glow[3] = 0.0F;
-      apply_stage_fog(item, impl_->fog);
-      item.view_position[0] = static_cast<float>(eye_render[0]);
-      item.view_position[1] = static_cast<float>(eye_render[1]);
-      item.view_position[2] = static_cast<float>(eye_render[2]);
-      item.view_position[3] = 1.0F;
-      if (item.debug_name == nullptr) {
-        item.debug_name = "character";
-      }
-      backend.draw(item);
-    }
-  }
-  auto t_draw = stamp();
+  impl_->update_shadow(parts, cam);
+  impl_->draw_shadow(backend, cam);
+  impl_->draw_character(backend, parts, cam, false);
   auto surface = backend.resolve();
-  auto t_resolve = stamp();
-  if (surface.width != width || surface.height != height) {
+  if (surface.width != width || surface.height != height || surface.rgba.empty()) {
     return false;
   }
   out_rgba = std::move(surface.rgba);
-  // Low-key display grade calibrated against the retail chargen still: lift the
-  // dark stone floor/wall to the retail midtones, warm the stone/skin balance
-  // and keep the chamber corners falling off into shadow.
-  constexpr float kExposure = 0.90F;
-  constexpr float kGamma = 0.86F;
-  static const auto grade_lut = [] {
-    constexpr float gains[3] = {1.08F, 1.00F, 0.86F};
-    std::array<std::array<std::uint8_t, 256>, 3> table{};
-    for (std::size_t channel = 0; channel < 3; ++channel) {
-      for (int value = 0; value < 256; ++value) {
-        float linear = std::clamp(static_cast<float>(value) / 255.0F * kExposure, 0.0F, 1.0F);
-        linear = std::pow(linear, kGamma) * gains[channel];
-        table[channel][static_cast<std::size_t>(value)] =
-            static_cast<std::uint8_t>(std::clamp(linear * 255.0F, 0.0F, 255.0F));
-      }
-    }
-    return table;
-  }();
-  for (std::size_t index = 0; index + 3U < out_rgba.size(); index += 4U) {
-    const std::uint8_t r = out_rgba[index];
-    const std::uint8_t g = out_rgba[index + 1U];
-    const std::uint8_t b = out_rgba[index + 2U];
-    out_rgba[index] = grade_lut[0][r];
-    out_rgba[index + 1U] = grade_lut[1][g];
-    out_rgba[index + 2U] = grade_lut[2][b];
-    out_rgba[index + 3U] = 255U;
+  Impl::apply_grade(out_rgba);
+  return true;
+}
+
+bool ChargenStage::draw_to_backend(dao::render::Backend& backend,
+                                   const std::vector<PaperdollPart>& parts, int window_width,
+                                   int window_height, int preview_width, int preview_height,
+                                   bool head_preset, double orbit_yaw, double fx_seconds,
+                                   bool character_changed) const {
+  if (!impl_->ready || window_width <= 0 || window_height <= 0 || preview_width <= 0 ||
+      preview_height <= 0 || parts.empty()) {
+    return false;
   }
-  if (profile) {
-    auto t_end = stamp();
-    auto ms = [](auto a, auto b) {
-      return std::chrono::duration<double, std::milli>(b - a).count();
-    };
-    std::fprintf(stderr,
-                 "chargen profile: %dx%d geom %.2f cache %.2f(hit %d) draw %.2f resolve %.2f "
-                 "grade %.2f total %.2f\n",
-                 width, height, ms(t_start, t_geom), ms(t_geom, t_cache), cache_hit ? 1 : 0, ms(t_cache, t_draw),
-                 ms(t_draw, t_resolve), ms(t_resolve, t_end), ms(t_start, t_end));
+  StageCamera cam = impl_->compute_camera(parts, preview_width, preview_height, head_preset,
+                                          orbit_yaw);
+  // Map the preview camera NDC x[-1,1] into the left window fraction
+  // [0, preview_width / window_width]; y stays full-window height.
+  const double fraction =
+      std::clamp(static_cast<double>(preview_width) / static_cast<double>(window_width), 0.0, 1.0);
+  Mat4 mapped = cam.vp;
+  for (std::size_t col : {static_cast<std::size_t>(0), static_cast<std::size_t>(4),
+                          static_cast<std::size_t>(8), static_cast<std::size_t>(12)}) {
+    mapped.m[col] = static_cast<float>(
+        fraction * cam.vp.m[col] + (fraction - 1.0) * cam.vp.m[col + 3]);
   }
+  cam.vp = mapped;
+  impl_->draw_room(backend, cam);
+  impl_->draw_fx(backend, cam, fx_seconds);
+  impl_->update_shadow(parts, cam);
+  impl_->draw_shadow(backend, cam);
+  impl_->draw_character(backend, parts, cam, character_changed);
   return true;
 }
 

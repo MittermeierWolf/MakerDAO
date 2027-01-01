@@ -36,6 +36,7 @@
 #include "chargen_overrides.hpp"
 
 #include <algorithm>
+#include <functional>
 #include <array>
 #include <atomic>
 #include <chrono>
@@ -932,6 +933,16 @@ class VulkanOverlay {
 
   bool present_quads(SDL_Window* window, const std::vector<dao::ui::TitleQuad>& quads,
                      int content_width, int content_height, bool letterbox) {
+    return present_quads_with_scene(window, quads, content_width, content_height, letterbox, {});
+  }
+
+  /// Like present_quads, but runs ``scene_draw`` on the framebuffer after
+  /// begin_frame and before the 2D quads: lets a Vulkan scene (chargen stage)
+  /// share the swapchain frame with the UI overlay without CPU readback.
+  bool present_quads_with_scene(
+      SDL_Window* window, const std::vector<dao::ui::TitleQuad>& quads, int content_width,
+      int content_height, bool letterbox,
+      const std::function<void(dao::render::Backend&, int, int)>& scene_draw) {
 #if defined(DAO_HAS_VULKAN)
     if (backend_ == nullptr || window == nullptr || quads.empty() || content_width <= 0 ||
         content_height <= 0) {
@@ -982,7 +993,20 @@ class VulkanOverlay {
       }
       backend_->mark_dynamic(mesh);
     }
+    // The 3D chargen stage shares this frame with the 2D UI quads: turn on the
+    // engine post chain (HDR scene + bloom + calibrated display curve) only
+    // when a scene callback is present; menus stay on the legacy 2D path.
+    dao::render::RenderSettings settings;
+    if (scene_draw) {
+      settings.post_process = true;
+      settings.framebuffer_effects = true;
+      settings.gamma = 0.5F;
+    }
+    backend_->set_render_settings(settings);
     backend_->begin_frame(drawable_width, drawable_height, dao::render::Color{0, 0, 0, 255});
+    if (scene_draw) {
+      scene_draw(*backend_, drawable_width, drawable_height);
+    }
     for (std::size_t index = 0; index < quads.size(); ++index) {
       const dao::ui::TitleQuad& quad = quads[index];
       if (quad.texture == nullptr) {
@@ -1011,6 +1035,7 @@ class VulkanOverlay {
     static_cast<void>(content_width);
     static_cast<void>(content_height);
     static_cast<void>(letterbox);
+    static_cast<void>(scene_draw);
     return false;
 #endif
   }
@@ -2513,6 +2538,7 @@ int main(int argc, char** argv) {
   int chargen_preview_last_height = 0;
   int chargen_preview_last_screen = -1;
   std::string chargen_preview_last_body_key;
+  std::string chargen_gpu_last_body_key;
   dao::render::Texture chargen_preview_texture;
   chargen_preview_texture.width = 1;
   chargen_preview_texture.height = 1;
@@ -2530,6 +2556,26 @@ int main(int argc, char** argv) {
   const auto update_chargen_preview = [&](double dt) {
     if (!chargen_body.has_value() || !chargen_body->active) {
       return false;
+    }
+    if (!chargen_stage && !chargen_stage_tried && chargen_portrait_manager) {
+      chargen_stage_tried = true;
+      auto stage = std::make_unique<dao::viewer::ChargenStage>();
+      std::string stage_error;
+      if (stage->build(*chargen_portrait_manager, &stage_error)) {
+        chargen_stage = std::move(stage);
+      } else {
+        std::fprintf(stderr, "chargen stage unavailable: %s\n", stage_error.c_str());
+      }
+    }
+    if (use_vulkan_menu && menu_overlay.ready()) {
+      // GPU path: the live stage is drawn directly into the swapchain frame
+      // (see build_chargen_gpu_quads / now_preview), so no CPU rasterisation or
+      // readback happens here. Keep the idle pose and haze animated on the GPU.
+      if (chargen_body->idle_clip.has_value()) {
+        chargen_body->advance_animation(dt, false, false);
+      }
+      chargen_fx_time += dt;
+      return true;
     }
     chargen_fx_time = 0.0;
     const int preview_screen = chargen_menu.screen() == dao::ui::ChargenScreen::Appearance ? 1 : 0;
@@ -2574,16 +2620,6 @@ int main(int argc, char** argv) {
     }
     std::vector<std::uint8_t> preview;
     const bool chargen_bust = chargen_menu.screen() == dao::ui::ChargenScreen::Appearance;
-    if (!chargen_stage && !chargen_stage_tried && chargen_portrait_manager) {
-      chargen_stage_tried = true;
-      auto stage = std::make_unique<dao::viewer::ChargenStage>();
-      std::string stage_error;
-      if (stage->build(*chargen_portrait_manager, &stage_error)) {
-        chargen_stage = std::move(stage);
-      } else {
-        std::fprintf(stderr, "chargen stage unavailable: %s\n", stage_error.c_str());
-      }
-    }
     const auto [preview_width, preview_height] = chargen_preview_size();
     const auto [render_width, render_height] = dao::viewer::chargen_preview_internal_size(
         preview_width, preview_height,
@@ -2735,6 +2771,7 @@ int main(int argc, char** argv) {
     chargen_body.reset();
     chargen_body_key.clear();
     chargen_preview_last_body_key.clear();
+    chargen_gpu_last_body_key.clear();
     chargen_weapons.clear();
     chargen_menu.set_portrait({}, 0, 0);
     if (use_vulkan_menu && menu_overlay.ready()) {
@@ -2774,32 +2811,13 @@ int main(int argc, char** argv) {
       quad.alpha = 1.0F;
       chargen_quads.push_back(quad);
     };
-    add_stage_quad(chargen_menu.base_texture(chargen_menu.screen()));
-    if (!chargen_preview_texture.rgba.empty()) {
-      const double x1 = std::min(static_cast<double>(width), stage_x_d + dao::ui::kChargenPanelLeft * stage_scale);
-      if (x1 > 0.0) {
-        dao::ui::DisplayQuad quad;
-        quad.texture = &chargen_preview_texture;
-        quad.corners[0][0] = 0.0F;
-        quad.corners[0][1] = 0.0F;
-        quad.corners[1][0] = static_cast<float>(x1);
-        quad.corners[1][1] = 0.0F;
-        quad.corners[2][0] = 0.0F;
-        quad.corners[2][1] = static_cast<float>(height);
-        quad.corners[3][0] = static_cast<float>(x1);
-        quad.corners[3][1] = static_cast<float>(height);
-        quad.tint[0] = 1.0F;
-        quad.tint[1] = 1.0F;
-        quad.tint[2] = 1.0F;
-        quad.alpha = 1.0F;
-        chargen_quads.push_back(quad);
-      }
-      // Baked UI layer (opaque right panel; title ornament/caps/borders over the
-      // preview; flat background in the left 3D field transparent).
-      if (const auto* chrome = chargen_menu.chrome_texture(chargen_menu.screen());
-          chrome != nullptr) {
-        add_stage_quad(chrome);
-      }
+    // The 3D stage is drawn straight into the swapchain frame by the scene
+    // callback; the baked UI chrome layer (opaque right panel, ornament/borders
+    // over the scene, transparent left-field background) is composited on top
+    // as a quad, followed by the dynamic text/icon overlay cache.
+    if (const auto* chrome = chargen_menu.chrome_texture(chargen_menu.screen());
+        chrome != nullptr) {
+      add_stage_quad(chrome);
     }
     const std::size_t layer_bytes = static_cast<std::size_t>(stage_w) * stage_h * 4;
     if (!chargen_overlay_cache.valid || chargen_overlay_cache.width != stage_w ||
@@ -4130,7 +4148,55 @@ int main(int argc, char** argv) {
       update_chargen_preview(animation_dt);
       build_chargen_gpu_quads();
       menu_overlay.set_aspect_override(static_cast<float>(width) / height);
-      menu_overlay.present_quads(window, chargen_quads, width, height, true);
+      const double chargen_scale =
+          static_cast<double>(height) / dao::ui::kChargenStageHeight;
+      const double panel_edge = static_cast<double>(width) -
+                                (dao::ui::kChargenStageWidth - dao::ui::kChargenPanelLeft) *
+                                    chargen_scale;
+      const int chargen_preview_w =
+          std::max(0, static_cast<int>(std::lround(std::min<double>(panel_edge, width))));
+      const bool bust_screen = chargen_menu.screen() == dao::ui::ChargenScreen::Appearance;
+      const auto stage_scene = [&](dao::render::Backend& backend, int, int) {
+        if (chargen_preview_w <= 0 || !chargen_stage || !chargen_stage->ready() ||
+            !chargen_body.has_value() || !chargen_body->active) {
+          return;
+        }
+        std::vector<dao::viewer::PaperdollPart> parts;
+        dao::viewer::PaperdollPart body_part;
+        body_part.meshes = &chargen_body->live;
+        body_part.items = &chargen_body->items;
+        if (!chargen_body->palette.empty()) {
+          body_part.palette = &chargen_body->palette;
+        }
+        parts.push_back(body_part);
+        for (const auto& weapon : chargen_weapons) {
+          if (!weapon.body || !weapon.body->active || weapon.body->live.empty() ||
+              weapon.body->live.size() != weapon.body->items.size()) {
+            continue;
+          }
+          const dao::render::Mat4* node = chargen_body->node_world(weapon.socket);
+          if (node == nullptr) {
+            continue;
+          }
+          dao::viewer::PaperdollPart weapon_part;
+          weapon_part.meshes = &weapon.body->live;
+          weapon_part.items = &weapon.body->items;
+          if (!weapon.body->palette.empty()) {
+            weapon_part.palette = &weapon.body->palette;
+          }
+          weapon_part.model = *node;
+          parts.push_back(weapon_part);
+        }
+        const bool character_changed = chargen_body_key != chargen_gpu_last_body_key ||
+                                       chargen_gpu_last_body_key.empty();
+        if (chargen_stage->draw_to_backend(backend, parts, width, height, chargen_preview_w,
+                                           height, bust_screen, chargen_preview_yaw,
+                                           chargen_fx_time, character_changed)) {
+          chargen_gpu_last_body_key = chargen_body_key;
+        }
+      };
+      menu_overlay.present_quads_with_scene(window, chargen_quads, width, height, true,
+                                            stage_scene);
     } else if (screen == Screen::SaveSelect && use_vulkan_menu && menu_overlay.ready()) {
       build_save_frame_quads();
       menu_overlay.set_aspect_override(static_cast<float>(width) / height);
