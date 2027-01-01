@@ -111,6 +111,35 @@ void test_eye_hero_morph_spec_parses() {
         combined.options.hero_morph.eye_tint == "t3_eye_blu");
 }
 
+void test_nose_hero_morph_spec_parses() {
+  const auto parsed = parse(
+      {"--area", "test", "--player", "p.utc", "--hero-morph",
+       "-|-|-|-|-2|-2|-|-|-|-|-|-|-|-|-|-|-|-|-|-|-|-|-|-|-|UH_CHM_06a_0|1.0|-0.6|0.8|0.0|1.0|-0.4|0.3|-0.8|0.5"});
+  CHECK(parsed.ok);
+  const auto& morph = parsed.options.hero_morph;
+  CHECK(morph.override_nose_shape && morph.nose_shape_target == "UH_CHM_06a_0");
+  CHECK(morph.nose_shape_weight == 1.0F);
+  CHECK(morph.override_bridge_depth && morph.bridge_depth_weight < -0.59F &&
+        morph.bridge_depth_weight > -0.61F);
+  CHECK(morph.override_bridge_width && morph.bridge_width_weight > 0.79F &&
+        morph.bridge_width_weight < 0.81F);
+  CHECK(morph.override_nose_height && morph.nose_height_weight == 0.0F);
+  CHECK(morph.override_nose_depth && morph.nose_depth_weight == 1.0F);
+  CHECK(morph.override_tip_width && morph.tip_width_weight < -0.39F &&
+        morph.tip_width_weight > -0.41F);
+  CHECK(morph.override_nose_size && morph.nose_size_weight > 0.29F &&
+        morph.nose_size_weight < 0.31F);
+  CHECK(morph.override_tip_depth && morph.tip_depth_weight < -0.79F &&
+        morph.tip_depth_weight > -0.81F);
+  CHECK(morph.override_nostril_width && morph.nostril_width_weight > 0.49F &&
+        morph.nostril_width_weight < 0.51F);
+  const auto none = parse(
+      {"--area", "test", "--player", "p.utc", "--hero-morph",
+       "-|-|-|-|-2|-2|-|-|-|-|-|-|-|-|-|-|-|-|-|-|-|-|-|-|-|none|0|-|-|-|-|-|-|-|-"});
+  CHECK(none.ok && none.options.hero_morph.override_nose_shape &&
+        none.options.hero_morph.nose_shape_target.empty());
+}
+
 void test_hero_morph_spec_removes_beard_and_rejects_out_of_range() {
   const auto parsed = parse({"--area", "test", "--player", "p.utc",
                              "--hero-morph", "-|none|-|-|-1|0"});
@@ -134,6 +163,7 @@ int main() {
     test_explicit_hero_morph_spec_parses();
     test_skin_hero_morph_spec_parses();
     test_eye_hero_morph_spec_parses();
+    test_nose_hero_morph_spec_parses();
     test_hero_morph_spec_removes_beard_and_rejects_out_of_range();
   });
 }

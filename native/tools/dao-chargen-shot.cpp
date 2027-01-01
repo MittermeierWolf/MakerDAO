@@ -181,10 +181,11 @@ int main(int argc, char** argv) {
     const auto hair_sliders = menu.appearance_hair_sliders();
     const auto skin_settings = menu.appearance_skin_settings();
     const auto eyes_settings = menu.appearance_eyes_settings();
+    const auto nose_settings = menu.appearance_nose_settings();
     const auto& chargen_data = menu.data();
     const auto morph_overrides = dao::tools::chargen_morph_overrides(
         chargen_data, race, gender, menu.selected_background(), hair_sliders, skin_settings,
-        eyes_settings);
+        eyes_settings, nose_settings);
     char portrait_key_buffer[256];
     std::snprintf(portrait_key_buffer, sizeof(portrait_key_buffer),
                   "%d:%d:%s:%.4f:%.4f:%.4f:%.4f:%.4f:%d:%.4f", race, gender, preset.c_str(),
@@ -350,6 +351,29 @@ int main(int argc, char** argv) {
     std::printf("eye sliders: shape=%d spacing=%.2f height=%.2f size=%.2f color=%d\n",
                 ey.shape, static_cast<double>(ey.spacing), static_cast<double>(ey.height),
                 static_cast<double>(ey.size), ey.color);
+  }
+  // Nose group: show the nine rows and exercise shape/position/size sliders.
+  menu.click(471, 86 + 4 * 34 + 16);  // Nose group
+  shot("appearance_nose_group");
+  menu.click(710 + 170, 86 + 0 * 34 + 15);  // Nose Shape -> 6
+  menu.click(710, 86 + 1 * 34 + 15);        // Bridge Depth -> -1
+  menu.click(710 + 170, 86 + 2 * 34 + 15);  // Bridge Width -> +1
+  menu.click(710 + 85, 86 + 3 * 34 + 15);   // Nose Height -> ~0
+  menu.click(710 + 170, 86 + 4 * 34 + 15);  // Nose Depth -> +1
+  menu.click(710, 86 + 5 * 34 + 15);        // Tip Width -> -1
+  menu.click(710 + 170, 86 + 6 * 34 + 15);  // Nose Size -> +1
+  menu.click(710, 86 + 7 * 34 + 15);        // Tip Depth -> -1
+  menu.click(710 + 170, 86 + 8 * 34 + 15);  // Nostril Width -> +1
+  shot("appearance_nose_changed");
+  {
+    const auto ns = menu.appearance_nose_settings();
+    std::printf("nose sliders: shape=%d bridge_depth=%.2f bridge_width=%.2f height=%.2f "
+                "depth=%.2f tip_width=%.2f size=%.2f tip_depth=%.2f nostril=%.2f\n",
+                ns.shape, static_cast<double>(ns.bridge_depth),
+                static_cast<double>(ns.bridge_width), static_cast<double>(ns.nose_height),
+                static_cast<double>(ns.nose_depth), static_cast<double>(ns.tip_width),
+                static_cast<double>(ns.nose_size), static_cast<double>(ns.tip_depth),
+                static_cast<double>(ns.nostril_width));
   }
   // Portrait group: show slider rows and exercise a camera/backdrop change.
   menu.click(471, 86 + 8 * 34 + 16);  // Portrait group

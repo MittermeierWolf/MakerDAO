@@ -2163,7 +2163,7 @@ int main(int argc, char** argv) {
       const auto overrides = dao::tools::chargen_morph_overrides(
           chargen_menu.data(), selection.race_id, selection.gender_id,
           selection.background_id, selection.hair_sliders, selection.skin,
-          selection.eyes);
+          selection.eyes, selection.nose);
       launch_hero_morph = dao::tools::head_morph_overrides_spec(overrides);
       launch_hero_morph_blob = std::string("DMORPH1|") + morph + "|" + launch_hero_morph;
     }
@@ -2505,10 +2505,11 @@ int main(int argc, char** argv) {
     const auto hair_sliders = chargen_menu.appearance_hair_sliders();
     const auto skin_settings = chargen_menu.appearance_skin_settings();
     const auto eyes_settings = chargen_menu.appearance_eyes_settings();
+    const auto nose_settings = chargen_menu.appearance_nose_settings();
     const auto& chargen_data = chargen_menu.data();
     const auto morph_overrides = dao::tools::chargen_morph_overrides(
         chargen_data, race, gender, chargen_menu.selected_background(), hair_sliders,
-        skin_settings, eyes_settings);
+        skin_settings, eyes_settings, nose_settings);
     char portrait_key_buffer[256];
     std::snprintf(portrait_key_buffer, sizeof(portrait_key_buffer),
                   "%d:%d:%s:%.4f:%.4f:%.4f:%.4f:%.4f:%d:%.4f", race, gender, preset.c_str(),

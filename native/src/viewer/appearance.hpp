@@ -109,6 +109,27 @@ struct HeadMorphOverrides {
   float eye_size_weight = 0.0F;
   bool override_eye_colour = false;
   std::string eye_tint;
+
+  // Nose-group shape sliders (morph target weights).
+  bool override_nose_shape = false;
+  std::string nose_shape_target;
+  float nose_shape_weight = 0.0F;
+  bool override_bridge_depth = false;
+  float bridge_depth_weight = 0.0F;
+  bool override_bridge_width = false;
+  float bridge_width_weight = 0.0F;
+  bool override_nose_height = false;
+  float nose_height_weight = 0.0F;
+  bool override_nose_depth = false;
+  float nose_depth_weight = 0.0F;
+  bool override_tip_width = false;
+  float tip_width_weight = 0.0F;
+  bool override_nose_size = false;
+  float nose_size_weight = 0.0F;
+  bool override_tip_depth = false;
+  float tip_depth_weight = 0.0F;
+  bool override_nostril_width = false;
+  float nostril_width_weight = 0.0F;
 };
 
 [[nodiscard]] std::string trim_nul(std::string text);

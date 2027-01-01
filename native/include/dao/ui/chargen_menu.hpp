@@ -61,6 +61,22 @@ struct ChargenEyesSettings {
   int color = -2;
 };
 
+/// Nose-group slider choices; -2 means "untouched, keep the preset's value".
+/// shape: 0 = no nose-shape target, 1..GetNoseShapeCount; sliders: normalized
+/// -1..1 (bridge depth/width, nose height/depth, tip width, nose size, tip
+/// depth, nostril width).
+struct ChargenNoseSettings {
+  int shape = -2;
+  float bridge_depth = -2.0F;
+  float bridge_width = -2.0F;
+  float nose_height = -2.0F;
+  float nose_depth = -2.0F;
+  float tip_width = -2.0F;
+  float nose_size = -2.0F;
+  float tip_depth = -2.0F;
+  float nostril_width = -2.0F;
+};
+
 struct ChargenSelection {
   int gender_id = 0;
   int race_id = 0;
@@ -93,6 +109,7 @@ struct ChargenSelection {
   std::array<int, 6> hair_sliders{-2, -2, -2, -2, -2, -2};
   ChargenSkinSettings skin;
   ChargenEyesSettings eyes;
+  ChargenNoseSettings nose;
 };
 
 /// A single visible ability icon in the Skills / Spells-Talents grid.
@@ -222,6 +239,8 @@ class ChargenMenu {
   [[nodiscard]] ChargenSkinSettings appearance_skin_settings() const;
   /// Current Eyes-group slider choices (Appearance group 3).
   [[nodiscard]] ChargenEyesSettings appearance_eyes_settings() const;
+  /// Current Nose-group slider choices (Appearance group 4).
+  [[nodiscard]] ChargenNoseSettings appearance_nose_settings() const;
   [[nodiscard]] int hovered_ability_id() const;
   [[nodiscard]] int selected_ability_id() const;
 

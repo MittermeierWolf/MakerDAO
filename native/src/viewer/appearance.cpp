@@ -826,6 +826,50 @@ void apply_eye_shape_override(HeadMorph& morph, const std::string& selected_face
   }
 }
 
+void apply_face_pair_slider(HeadMorph& morph, const char* negative_name,
+                            const char* positive_name, float weight) {
+  const float old = take_model_weight(morph, negative_name) +
+                    take_model_weight(morph, positive_name);
+  add_model_weight(morph, "UH_UHM_BASa_0", old);
+  if (weight > 0.0F) {
+    add_model_weight(morph, positive_name, weight);
+    add_model_weight(morph, "UH_UHM_BASa_0", -weight);
+  } else if (weight < 0.0F) {
+    add_model_weight(morph, negative_name, -weight);
+    add_model_weight(morph, "UH_UHM_BASa_0", weight);
+  }
+}
+
+void apply_nose_shape_override(HeadMorph& morph, const std::string& selected_target,
+                               float selected_weight) {
+  static constexpr const char* kNoseShapes[6][6] = {
+      {"UH_CHM_04a_0", "UH_CHM_02a_0", "UH_CHM_01a_0", "UH_CHM_03a_0", "UH_CHM_05a_0",
+       "UH_CHM_06a_0"},
+      {"UH_CHF_02a_0", "UH_CHF_04a_0", "UH_CHF_01a_0", "UH_CHF_03a_0", nullptr, nullptr},
+      {"UH_CDM_04a_0", "UH_CDM_03a_0", "UH_CDM_08a_0", "UH_CDM_09a_0", "UH_CDM_01a_0",
+       "UH_CDM_02a_0"},
+      {"UH_CDF_06a_0", "UH_CDF_03a_0", "UH_CDF_05a_0", "UH_CDF_01a_0", "UH_CDF_01a_0",
+       "UH_CDF_04a_0"},
+      {"UH_CEM_04a_0", "UH_CEM_03a_0", "UH_CEM_05a_0", "UH_CEM_02a_0", "UH_CEM_01a_0",
+       nullptr},
+      {"UH_CEF_03a_0", "UH_CEF_02a_0", "UH_CEF_06a_0", "UH_CEF_01a_0", "UH_CEF_04a_0",
+       "UH_CEF_05a_0"},
+  };
+  for (const auto& race_row : kNoseShapes) {
+    for (const char* target : race_row) {
+      if (target == nullptr) {
+        continue;
+      }
+      const float old = take_model_weight(morph, target);
+      add_model_weight(morph, "UH_UHM_BASa_0", old);
+    }
+  }
+  if (!selected_target.empty() && selected_weight != 0.0F) {
+    add_model_weight(morph, selected_target, selected_weight);
+    add_model_weight(morph, "UH_UHM_BASa_0", -selected_weight);
+  }
+}
+
 }  // namespace
 
 void apply_head_morph_overrides(const ResourceManager& manager,
@@ -998,6 +1042,42 @@ void apply_head_morph_overrides(const ResourceManager& manager,
     apply_eye_pair_slider(morph, {"UHM_EYE_09a_0", "UEM_EYE_09a_0", "ULM_EYE_09a_0"},
                           {"UHM_EYE_06a_0", "UEM_EYE_06a_0", "ULM_EYE_06a_0"},
                           overrides.eye_size_weight);
+  }
+  if (overrides.override_nose_shape) {
+    apply_nose_shape_override(morph, overrides.nose_shape_target,
+                              overrides.nose_shape_weight);
+  }
+  if (overrides.override_bridge_depth) {
+    apply_face_pair_slider(morph, "UH_NOS_07a_0", "UH_NOS_08a_0",
+                           overrides.bridge_depth_weight);
+  }
+  if (overrides.override_bridge_width) {
+    apply_face_pair_slider(morph, "UH_NOS_09a_0", "UH_NOS_10a_0",
+                           overrides.bridge_width_weight);
+  }
+  if (overrides.override_nose_height) {
+    apply_face_pair_slider(morph, "UH_NOS_11a_0", "UH_NOS_18a_0",
+                           overrides.nose_height_weight);
+  }
+  if (overrides.override_nose_depth) {
+    apply_face_pair_slider(morph, "UH_NOS_36a_0", "UH_NOS_35a_0",
+                           overrides.nose_depth_weight);
+  }
+  if (overrides.override_tip_width) {
+    apply_face_pair_slider(morph, "UH_NOS_13a_0", "UH_NOS_15a_0",
+                           overrides.tip_width_weight);
+  }
+  if (overrides.override_nose_size) {
+    apply_face_pair_slider(morph, "UH_NOS_33a_0", "UH_NOS_34a_0",
+                           overrides.nose_size_weight);
+  }
+  if (overrides.override_tip_depth) {
+    apply_face_pair_slider(morph, "UH_NOS_38a_0", "UH_NOS_37a_0",
+                           overrides.tip_depth_weight);
+  }
+  if (overrides.override_nostril_width) {
+    apply_face_pair_slider(morph, "UH_NOS_02a_0", "UH_NOS_01a_0",
+                           overrides.nostril_width_weight);
   }
   prune_zero_weights(morph);
 }

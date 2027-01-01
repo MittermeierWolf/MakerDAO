@@ -882,6 +882,44 @@ void test_appearance_eyes_sliders() {
   CHECK(cleared.spacing == -2.0F && cleared.height == -2.0F && cleared.size == -2.0F);
 }
 
+void test_appearance_nose_sliders() {
+  ChargenMenu menu;
+  menu.set_data(make_data());
+  menu.reset();
+  click_race_icon(menu, 2, 0);  // human male noble warrior
+  click_next(menu);
+  CHECK(menu.screen() == ChargenScreen::Appearance);
+  menu.click(471.0, 86.0 + 4.0 * 34.0 + 16.0);
+  CHECK(menu.selected_appearance_group() == 4);
+  const auto defaults = menu.appearance_nose_settings();
+  CHECK(defaults.shape == -2);
+  CHECK(defaults.bridge_depth == -2.0F && defaults.nostril_width == -2.0F);
+  const double track_x = 710.0;
+  const double track_w = 170.0;
+  const auto row_y = [](int row) { return 86.0 + row * 34.0 + 15.0; };
+  menu.click(track_x + track_w, row_y(0));  // Nose Shape -> 6
+  menu.click(track_x, row_y(1));            // Bridge Depth -> -1
+  menu.click(track_x + track_w, row_y(2));  // Bridge Width -> +1
+  menu.click(track_x + 0.5 * track_w, row_y(3));  // Nose Height -> 0
+  menu.click(track_x + track_w, row_y(4));  // Nose Depth -> +1
+  menu.click(track_x, row_y(5));            // Tip Width -> -1
+  menu.click(track_x + track_w, row_y(6));  // Nose Size -> +1
+  menu.click(track_x, row_y(7));            // Tip Depth -> -1
+  menu.click(track_x + track_w, row_y(8));  // Nostril Width -> +1
+  const auto nose = menu.appearance_nose_settings();
+  CHECK(nose.shape == 6);
+  CHECK(nose.bridge_depth == -1.0F && nose.bridge_width == 1.0F);
+  CHECK(nose.nose_height > -0.01F && nose.nose_height < 0.01F);
+  CHECK(nose.nose_depth == 1.0F && nose.tip_width == -1.0F && nose.nose_size == 1.0F);
+  CHECK(nose.tip_depth == -1.0F && nose.nostril_width == 1.0F);
+  // Preset cycling clears the Nose overrides.
+  menu.click(471.0, 86.0 + 0.0 * 34.0 + 16.0);
+  menu.key_right();
+  const auto cleared = menu.appearance_nose_settings();
+  CHECK(cleared.shape == -2 && cleared.bridge_depth == -2.0F);
+  CHECK(cleared.nostril_width == -2.0F);
+}
+
 void test_mage_uses_spells() {
   ChargenMenu menu;
   menu.set_data(make_data());
@@ -927,5 +965,6 @@ int main() {
                          {"appearance-hair-sliders", test_appearance_hair_sliders},
                          {"appearance-skin-sliders", test_appearance_skin_sliders},
                          {"appearance-eyes-sliders", test_appearance_eyes_sliders},
+                         {"appearance-nose-sliders", test_appearance_nose_sliders},
                          {"mage-spells", test_mage_uses_spells}});
 }

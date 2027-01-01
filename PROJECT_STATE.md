@@ -950,6 +950,19 @@ reloads (weights 24→32, head applied 18→19, eye mesh 5→6), ctest 56/56, py
 `docs/native/phase-157-chargen-morph-targets-eyes.md` and
 `docs/reverse-engineering/phase-157-morph-target-sliders.md`.
 
+## Phase 158 — Nose-group shape sliders
+
+Appearance group 4 (`Nose`) now has nine rows (Nose Shape 0..6/4/5 by
+race/gender, Bridge Depth/Width, Nose Height/Depth, Tip Width, Nose Size, Tip
+Depth, Nostril Width) wired to face-mesh morph-target weight overrides using
+GUIPaperdoll ids 22..29 scale tables and nose-shape tables; `--hero-morph`
+extends to 35 tokens (6 hair + 12 skin + 7 eyes + 10 nose) and save `DMORPH1`
+envelopes persist them. Verified real-install chargen shots (`nose sliders:
+shape=6 bridge_depth=-1.00 ... nostril=1.00`), headless 35-token save reload
+(applied weights 18→21, max delta 0.26194), ctest 56/56. Details in
+`docs/native/phase-158-chargen-nose-sliders.md` and
+`docs/reverse-engineering/phase-158-nose-sliders.md`.
+
 ## Next Move
 
 1. Real combat follow-up (phases 94/95 targeting, hover glow, 1-point contact,
