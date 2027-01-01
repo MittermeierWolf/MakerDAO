@@ -340,8 +340,9 @@ gameplay body/HUD portrait. The Skin group now has working Skin Complexion, Skin
 Tone, female makeup (Blush/Eye Shadow/Lip Color + Intensity), and Tattoo/Tattoo
 Color/Tattoo Intensity sliders; `--hero-morph` accepts 6 hair tokens or 18 tokens
 with the 12 extra skin fields. Chargen appearance overrides persist in save field
-16950 via the port `DMORPH1|<preset>|<spec>` envelope (retail embedded MORP blobs
-are preserved but not decoded yet), and `--load-save` restores them. The Voice
+16950 via the port `DMORPH1|<preset>|<spec>` envelope, and `--load-save` restores
+them; embedded retail MORP GFF4 blobs are decoded with the shared morph parser
+into the walking/cutscene player appearance. The Voice
 group has a Test Voice button that decodes/plays the selected `ss_pc_*` FSB bank
 sample via `decode_soundset_preview`/`VoiceAudioOutput::play_ui_preview`. The selected attribute totals and abilities (`--hero-property`,
 `--hero-ability id:type`, plus `--hero-difficulty 0..3` for the

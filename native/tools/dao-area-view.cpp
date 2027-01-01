@@ -191,6 +191,7 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
   // Accumulated across the area's rooms and placements; a run normally visits one.
   CollisionSoup collision;
   std::optional<dao::content::SaveGame> loaded_save;
+  std::optional<dao::viewer::HeadMorph> saved_morph;
   std::optional<double> loaded_yaw;
   bool cut_hud_visible = cut_hud_requested || std::getenv("DAO_CUT_HUD") != nullptr;
   dao::content::SavedPortrait hero_portrait = options.hero_portrait;
@@ -223,9 +224,27 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
         }
       }
     } else if (!blob.empty()) {
-      std::printf("save morph: embedded MORP blob %zu bytes (retail appearance not decoded "
-                  "yet)\n",
-                  blob.size());
+      if (blob_text.rfind("GFF ", 0) == 0) {
+        std::vector<std::byte> raw;
+        raw.reserve(blob.size());
+        for (const std::uint8_t byte : blob) {
+          raw.push_back(static_cast<std::byte>(byte));
+        }
+        auto decoded = dao::viewer::read_head_morph_blob(raw, "save-morph");
+        if (!decoded.meshes.empty()) {
+          std::printf("save morph: embedded MORP blob %zu bytes decoded (%zu meshes, "
+                      "face=%s hair=%s skin=%s eye=%s)\n",
+                      blob.size(), decoded.meshes.size(), decoded.face_diffuse.c_str(),
+                      decoded.hair_tint.c_str(), decoded.skin_tint.c_str(),
+                      decoded.eye_tint.c_str());
+          saved_morph = std::move(decoded);
+        } else {
+          std::printf("save morph: embedded MORP blob %zu bytes could not be decoded\n",
+                      blob.size());
+        }
+      } else {
+        std::printf("save morph: unrecognized blob %zu bytes\n", blob.size());
+      }
     }
   }
   if (hero_morph.override_hair || hero_morph.override_beard || hero_morph.override_hair_colour ||
@@ -628,6 +647,7 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
         .tag_filter = tag_filter,
         .player_morph = player_morph,
         .morph_overrides = &hero_morph,
+        .saved_morph = saved_morph ? &*saved_morph : nullptr,
         .cut_requested = cut_requested,
         .synthetic_cut_objects = synthetic_cut_objects,
         .cut_object_alias = cut_object_alias,
@@ -1077,6 +1097,7 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
                                         .tables = tables,
                                         .player_morph = player_morph,
                                         .morph_overrides = &hero_morph,
+                                        .saved_morph = saved_morph ? &*saved_morph : nullptr,
                                         .loaded_yaw = loaded_yaw,
                                         .actor_materials = actor_materials,
                                         .animated_actors = animated_actors,

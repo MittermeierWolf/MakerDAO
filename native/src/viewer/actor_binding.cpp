@@ -191,7 +191,9 @@ void bind_placed_creatures(ActorBindingState& state) {
     }
     const bool is_player_actor = lower_text(object_tag) == "player";
     HeadMorph morph;
-    if (is_player_actor && !state.player_morph.empty()) {
+    if (is_player_actor && state.saved_morph != nullptr && !state.saved_morph->meshes.empty()) {
+      morph = *state.saved_morph;
+    } else if (is_player_actor && !state.player_morph.empty()) {
       try {
         morph = read_head_morph(manager, state.player_morph);
         if (std::getenv("DAO_TRACE_VIEWER") != nullptr) {

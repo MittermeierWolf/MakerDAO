@@ -920,6 +920,20 @@ overrides and built the body with 13,006 vertices vs 13,809 without overrides.
 Details in `docs/native/phase-155-chargen-morph-save-persistence.md` and
 `docs/reverse-engineering/phase-155-savegame-player-morph-encoding.md`.
 
+## Phase 156 — Decode retail embedded MORP save blobs on load
+
+`read_head_morph`'s document parser is factored into
+`parse_head_morph_document`; new `read_head_morph_blob(bytes, source)` decodes
+raw GFF4 morph documents (retail save 16950 MORP V0.1). `dao-area-view` on
+`--load-save` decodes non-`DMORPH1` GFF blobs and stores the resulting `HeadMorph`
+in `saved_morph`, threaded into `PlayerSetupState`/`build_player_body` and
+`ActorBindingState` so both the walking body and cutscene PLAYER body use the
+save's final meshes/textures/tints/facial-hair/tattoo instead of the preset.
+Retail Aedan save load logs `save morph: embedded MORP blob 53270 bytes decoded
+(4 meshes, face=uh_hed_dwfa_0d hair=t3_har_dbr skin=t1_skn_001 eye=t3_eye_grn)`.
+ctest 56/56, pytest 529 passed/20 skipped, compare_savegame 1240/1240 + byte
+identical patch. Details in `docs/native/phase-156-retail-morph-blob-decode.md`.
+
 ## Next Move
 
 1. Real combat follow-up (phases 94/95 targeting, hover glow, 1-point contact,

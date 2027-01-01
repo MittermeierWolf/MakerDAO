@@ -515,6 +515,7 @@ bool build_player_body(PlayerBody& body, const ResourceManager& manager,
                        const AppearanceTable& appearances, VariationTables& tables,
                        std::string_view template_name, std::string& error,
                        std::string_view head_morph_override = {},
-                       const HeadMorphOverrides* morph_overrides = nullptr);
+                       const HeadMorphOverrides* morph_overrides = nullptr,
+                       const HeadMorph* saved_morph = nullptr);
 
 }  // namespace dao::viewer

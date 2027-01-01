@@ -96,6 +96,10 @@ void apply_head_morph_overrides(const ResourceManager& manager,
 
 
 [[nodiscard]] HeadMorph read_head_morph(const ResourceManager& manager, std::string_view name);
+/// Decode an embedded morph document from raw GFF4 bytes (retail save field
+/// 16950 MORP V0.1, or a preset MOP document).
+[[nodiscard]] HeadMorph read_head_morph_blob(std::span<const std::byte> bytes,
+                                             std::string_view source = "morph-blob");
 
 /// Tint palette in a ``.tnt``; hair/eyes use ``14000``, skin carries its tone in
 /// ``14006``.

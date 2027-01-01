@@ -43,23 +43,10 @@ namespace dao::viewer {
   return text;
 }
 
-[[nodiscard]] HeadMorph read_head_morph(const ResourceManager& manager, std::string_view name) {
-  HeadMorph morph;
-  const std::string entry =
-      std::string(name).find('.') == std::string::npos ? std::string(name) + ".mor"
-                                                       : std::string(name);
-  const auto resolution = manager.resolve(entry);
-  if (resolution.missing() || (resolution.winner->version &&
-                               *resolution.winner->version == "V2.2")) {
-    return morph;
-  }
-  const auto bytes =
-      dao::content::read_entry_payload(manager.root() / resolution.winner->container,
-                                       resolution.winner->name);
-  const auto document = dao::gff4::parse_gff4(bytes, resolution.winner->name);
-  if (!document.top_level) {
-    return morph;
-  }
+namespace {
+void parse_head_morph_document(const dao::gff4::GFF4File& document,
+                               std::string_view entry_view, HeadMorph& morph) {
+  const std::string entry(entry_view);
   if (const auto* meshes = document.top_level->get(23000); meshes != nullptr) {
     for (const auto& value : meshes->value.list) {
       const auto text = trim_nul(value.text);
@@ -428,6 +415,44 @@ namespace dao::viewer {
                  morph.facial_hair_weights[0][3], morph.facial_hair_weights[1][0],
                  morph.facial_hair_weights[1][1], morph.facial_hair_weights[1][2],
                  morph.facial_hair_weights[1][3]);
+  }
+}
+}  // namespace
+
+[[nodiscard]] HeadMorph read_head_morph(const ResourceManager& manager, std::string_view name) {
+  HeadMorph morph;
+  const std::string entry =
+      std::string(name).find('.') == std::string::npos ? std::string(name) + ".mor"
+                                                       : std::string(name);
+  const auto resolution = manager.resolve(entry);
+  if (resolution.missing() || (resolution.winner->version &&
+                               *resolution.winner->version == "V2.2")) {
+    return morph;
+  }
+  const auto bytes =
+      dao::content::read_entry_payload(manager.root() / resolution.winner->container,
+                                       resolution.winner->name);
+  const auto document = dao::gff4::parse_gff4(bytes, resolution.winner->name);
+  if (!document.top_level) {
+    return morph;
+  }
+  parse_head_morph_document(document, entry, morph);
+  return morph;
+}
+
+[[nodiscard]] HeadMorph read_head_morph_blob(std::span<const std::byte> bytes,
+                                             std::string_view source) {
+  HeadMorph morph;
+  if (bytes.empty()) {
+    return morph;
+  }
+  try {
+    const auto document = dao::gff4::parse_gff4(bytes, std::string(source));
+    if (document.top_level) {
+      parse_head_morph_document(document, source, morph);
+    }
+  } catch (const std::exception&) {
+    return HeadMorph{};
   }
   return morph;
 }
