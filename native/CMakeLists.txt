@@ -373,6 +373,7 @@ if(SDL2_FOUND)
     src/viewer/hud.cpp
     src/viewer/main_hud_setup.cpp
     src/viewer/portraits.cpp
+    src/viewer/chargen_backdrop.cpp
     src/viewer/input.cpp
     src/viewer/options.cpp
     src/viewer/ambient.cpp

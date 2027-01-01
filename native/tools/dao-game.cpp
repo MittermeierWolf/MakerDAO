@@ -27,6 +27,7 @@
 #include "dao/ui/options_menu.hpp"
 #include "dao/ui/save_menu.hpp"
 #include "dao/ui/title_screen.hpp"
+#include "viewer/chargen_backdrop.hpp"
 #include "viewer/equipment.hpp"
 #include "viewer/appearance.hpp"
 #include "viewer/audio.hpp"
@@ -2499,6 +2500,8 @@ int main(int argc, char** argv) {
   std::optional<dao::viewer::PlayerBody> chargen_body;
   std::vector<dao::viewer::ChargenPreviewWeapon> chargen_weapons;
   std::unique_ptr<dao::viewer::MaterialCache> chargen_materials;
+  std::vector<std::uint8_t> chargen_backdrop;
+  bool chargen_backdrop_ready = false;
   double chargen_preview_yaw = -0.6;
   bool chargen_preview_dragging = false;
   double chargen_drag_last_x = 0.0;
@@ -2543,6 +2546,29 @@ int main(int argc, char** argv) {
     std::vector<std::uint8_t> preview;
     if (!dao::viewer::render_paperdoll(parts, 340, 700, preview, chargen_preview_yaw)) {
       return false;
+    }
+    if (!chargen_backdrop_ready && chargen_portrait_manager) {
+      chargen_backdrop_ready = dao::viewer::build_chargen_backdrop(
+          *chargen_portrait_manager, 340, 700, chargen_backdrop);
+      if (!chargen_backdrop_ready) {
+        chargen_backdrop.clear();
+      }
+    }
+    if (chargen_backdrop.size() == preview.size()) {
+      for (std::size_t pixel = 0; pixel + 3 < preview.size(); pixel += 4) {
+        const std::uint32_t alpha = preview[pixel + 3];
+        if (alpha == 255) {
+          continue;
+        }
+        const std::uint32_t inverse = 255 - alpha;
+        for (int channel = 0; channel < 3; ++channel) {
+          preview[pixel + channel] = static_cast<std::uint8_t>(
+              (preview[pixel + channel] * alpha +
+               chargen_backdrop[pixel + channel] * inverse + 127) /
+              255);
+        }
+        preview[pixel + 3] = 255;
+      }
     }
     if (use_vulkan_menu && menu_overlay.ready()) {
       chargen_preview_texture.width = 340;

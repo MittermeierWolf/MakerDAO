@@ -16,6 +16,7 @@
 #ifdef DAO_CHARGEN_SHOT_VIEWER
 #include "dao/world/appearance.hpp"
 #include "dao/world/body_parts.hpp"
+#include "viewer/chargen_backdrop.hpp"
 #include "viewer/equipment.hpp"
 #include "viewer/audio.hpp"
 #include "viewer/player.hpp"
@@ -172,6 +173,22 @@ int main(int argc, char** argv) {
   } catch (const std::exception&) {
   }
   std::string portrait_key;
+  std::vector<std::uint8_t> chargen_backdrop;
+  if (portrait_manager &&
+      !dao::viewer::build_chargen_backdrop(*portrait_manager, 340, 700, chargen_backdrop)) {
+    chargen_backdrop.clear();
+  }
+  if (std::getenv("DAO_CHARGEN_BACKDROP_DEBUG") != nullptr) {
+    std::fprintf(stderr, "chargen backdrop: %s (%zu bytes)\n",
+                 chargen_backdrop.empty() ? "none" : "ready", chargen_backdrop.size());
+  }
+  if (const char* dump_path = std::getenv("DAO_CHARGEN_BACKDROP_DUMP");
+      dump_path != nullptr && !chargen_backdrop.empty()) {
+    if (std::FILE* dump = std::fopen(dump_path, "wb"); dump != nullptr) {
+      std::fwrite(chargen_backdrop.data(), 1, chargen_backdrop.size(), dump);
+      std::fclose(dump);
+    }
+  }
   const auto refresh_portrait = [&]() {
     if (!portrait_manager || !portrait_appearances || !portrait_tables) {
       return;
@@ -307,6 +324,22 @@ int main(int argc, char** argv) {
       if (std::getenv("DAO_CHARGEN_TIMING") != nullptr) {
         std::fprintf(stderr, "chargen preview: %.2f ms (%zu bytes)\n", preview_ms,
                      preview.size());
+      }
+      if (preview_ok && chargen_backdrop.size() == preview.size()) {
+        for (std::size_t pixel = 0; pixel + 3 < preview.size(); pixel += 4) {
+          const std::uint32_t alpha = preview[pixel + 3];
+          if (alpha == 255) {
+            continue;
+          }
+          const std::uint32_t inverse = 255 - alpha;
+          for (int channel = 0; channel < 3; ++channel) {
+            preview[pixel + channel] = static_cast<std::uint8_t>(
+                (preview[pixel + channel] * alpha +
+                 chargen_backdrop[pixel + channel] * inverse + 127) /
+                255);
+          }
+          preview[pixel + 3] = 255;
+        }
       }
       if (preview_ok) {
         menu.set_preview(std::move(preview), 340, 700);

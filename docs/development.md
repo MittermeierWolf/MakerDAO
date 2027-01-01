@@ -433,3 +433,7 @@ The chargen preview now attaches the origin/class primary weapon set
 (sheathed socket via `PaperdollPart::model`); `DAO_CHARGEN_OUTFIT_DEBUG=1`
 also prints `preview weapons: <count> socket0=<node>`. Dagger item tags
 (`gen_im_wep_mel_dag_*`) resolve to `dagger_variation.gda`.
+
+The chargen preview now renders the shipped `char_stage` room as a one-time
+340x700 backdrop (`viewer/chargen_backdrop.cpp`); `DAO_CHARGEN_BACKDROP_DEBUG=1`
+and `DAO_CHARGEN_BACKDROP_DUMP=<path>` in `dao-chargen-shot` expose the plate.

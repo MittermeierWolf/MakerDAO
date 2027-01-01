@@ -730,7 +730,8 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
                 << navigation->walkable_count() << std::endl;
     }
 
-    if (accumulator.vertices.empty() && animated_actors.empty() && !cut_requested) {
+    if (accumulator.vertices.empty() && animated_actors.empty() && !cut_requested &&
+        !render_rooms && !render_props) {
       std::cerr << "dao-area-view: nothing to render\n";
       co_return 1;
     }

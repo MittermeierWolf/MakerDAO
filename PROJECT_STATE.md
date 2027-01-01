@@ -1071,6 +1071,19 @@ back; rogue dual daggers build (`preview weapons: 2`); mage 0; no floating or
 giant geometry. ctest 56/56, pytest 529/20 skipped. Details in
 `docs/native/phase-166-chargen-sheathed-weapons.md`.
 
+## Phase 167 — Real char_stage stone backdrop for chargen
+
+`build_chargen_backdrop` renders the shipped `char_stage.are` room (Layout
+`oth999d`: three `hro_partypkr_arch` wall/column panels + `hro_partypkr_floor`
+flagstones) once into a 340x700 opaque plate from the `char_player` waypoint
+camera, using `el_lr_new_day2` level lights + overhead key + exposure/vignette
+grade. `dao-game`/`dao-chargen-shot` composite the live transparent character
+over it; backdrop built once, per-frame cost only character render + alpha
+composite. `dao-area-view --rooms` no longer early-exits on empty static areas.
+Verified screenshots show stone wall/column/floor with character grounded in a
+dark chamber closely matching the retail reference; ctest 56/56, pytest 529/20
+skipped. Details in `docs/native/phase-167-chargen-stage-backdrop.md`.
+
 ## Next Move
 
 1. Real combat follow-up (phases 94/95 targeting, hover glow, 1-point contact,
