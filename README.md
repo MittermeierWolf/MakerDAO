@@ -41,6 +41,8 @@ hound and guards are bound automatically.
 |---|---|---|
 | ![Created character](docs/images/chargen.jpg) | ![CC UI](docs/images/char_screen1.jpg) | ![CC UI](docs/images/char_screen2.jpg) |
 
+https://github.com/user-attachments/assets/224341da-cb3c-4b84-96cf-4c9932a94969
+
 ## What is implemented
 
 - Native C++20 core for ERF/RIM containers, GFF3/GFF4, resource resolution,
