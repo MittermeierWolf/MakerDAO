@@ -37,7 +37,7 @@ std::string cut_weapon_table(std::string_view item_tag) {
     if (family == "cbw") return "crossbow_variation.gda";
     if (family == "mce" || family == "mac") return "mace_variation.gda";
     if (family == "mal") return "maul_variation.gda";
-    if (family == "dgr") return "dagger_variation.gda";
+    if (family == "dgr" || family == "dag") return "dagger_variation.gda";
     if (family == "axe") return "waraxe_variation.gda";
     if (family == "bax" || family == "gax") return "battleaxe_variation.gda";
     if (family == "stf") return "staff_variation.gda";

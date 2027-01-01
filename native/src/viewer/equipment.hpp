@@ -61,4 +61,19 @@ void spawn_equipped_weapons(const ResourceManager& manager, VariationTables& tab
                             ActorBody* owner_body, bool owner_is_player,
                             std::vector<std::unique_ptr<ActorBody>>& animated_actors);
 
+/// One fully built sheathed weapon for the chargen preview paper-doll. The
+/// weapon's ``live``/``items``/``palette`` are posed rigidly by applying the
+/// owner body's ``node_world(socket)`` matrix as the PaperdollPart model.
+struct ChargenPreviewWeapon {
+  std::unique_ptr<ActorBody> body;
+  std::string socket;
+};
+
+/// Resolve and build the primary weapon set of a chargen outfit template
+/// (``default_*.utc`` from background_defaults.gda). ``materials`` must outlive
+/// the returned bodies because DrawItems reference its cached textures.
+[[nodiscard]] std::vector<ChargenPreviewWeapon> build_chargen_preview_weapons(
+    const ResourceManager& manager, VariationTables& tables, MaterialCache& materials,
+    std::string_view outfit_template);
+
 }  // namespace dao::viewer

@@ -1058,6 +1058,19 @@ robe (39,003 lit px), human rogue leather (27,748), female rogue leather
 (29,574), all complete bodies and no misplaced weapons. ctest 56/56, pytest
 529/20 skipped. Details in `docs/native/phase-165-chargen-outfit-templates.md`.
 
+## Phase 166 — Sheathed weapons in chargen preview
+
+`build_chargen_preview_weapons` resolves the selected outfit template's primary
+weapon set (`resolve_combat_loadout` + `build_equipped_weapon_body`) and
+`dao-game`/`dao-chargen-shot` attach them to the preview via
+`PaperdollPart::model = body.node_world(sheathed_socket)` (same pattern as the
+inventory paper-doll). Fixed `cut_weapon_table` accepting shipped `dag` family
+for `gen_im_wep_mel_dag_*` daggers (also affects gameplay/cutscene weapon spawn).
+Verified: human noble warrior sword hilt above the shoulder + shield behind the
+back; rogue dual daggers build (`preview weapons: 2`); mage 0; no floating or
+giant geometry. ctest 56/56, pytest 529/20 skipped. Details in
+`docs/native/phase-166-chargen-sheathed-weapons.md`.
+
 ## Next Move
 
 1. Real combat follow-up (phases 94/95 targeting, hover glow, 1-point contact,

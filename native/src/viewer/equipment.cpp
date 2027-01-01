@@ -279,4 +279,46 @@ void spawn_equipped_weapons(const ResourceManager& manager, VariationTables& tab
   }
 }
 
+std::vector<ChargenPreviewWeapon> build_chargen_preview_weapons(
+    const ResourceManager& manager, VariationTables& tables, MaterialCache& materials,
+    std::string_view outfit_template) {
+  std::vector<ChargenPreviewWeapon> result;
+  if (outfit_template.empty()) {
+    return result;
+  }
+  std::string entry(outfit_template);
+  if (entry.find('.') == std::string::npos) {
+    entry += ".utc";
+  }
+  const auto resolution = manager.resolve(entry);
+  if (resolution.missing() || !resolution.winner.has_value()) {
+    return result;
+  }
+  dao::gff3::GFF3File document;
+  try {
+    document = dao::gff3::parse_gff3(manager.read_resolution(resolution),
+                                     resolution.winner->name);
+  } catch (const std::exception&) {
+    return result;
+  }
+  if (!document.root) {
+    return result;
+  }
+  dao::world::ItemDefs item_defs;
+  static_cast<void>(dao::world::load_item_defs(manager, item_defs));
+  const CombatLoadout loadout = resolve_combat_loadout(manager, document, item_defs, nullptr);
+  for (const WeaponItem& item : loadout.weapons) {
+    auto weapon = build_equipped_weapon_body(manager, item.item_resref, tables, materials);
+    if (!weapon || !weapon->active) {
+      continue;
+    }
+    std::string socket = item.sheathed_node.empty() ? item.drawn_node : item.sheathed_node;
+    if (socket.empty()) {
+      socket = item.inventory_slot == 0 ? "Prop01" : "Prop02";
+    }
+    result.push_back(ChargenPreviewWeapon{std::move(weapon), std::move(socket)});
+  }
+  return result;
+}
+
 }  // namespace dao::viewer

@@ -428,3 +428,8 @@ portrait via `clip_skin_palette`; `dao-chargen-shot` now captures
 `DAO_CHARGEN_OUTFIT_DEBUG=1` logs the resolved chargen preview outfit
 template; `DAO_CHARGEN_OUTFIT_PROBE=1` in `dao-chargen-shot` captures human mage,
 human noble rogue and female rogue previews before restoring the default flow.
+
+The chargen preview now attaches the origin/class primary weapon set
+(sheathed socket via `PaperdollPart::model`); `DAO_CHARGEN_OUTFIT_DEBUG=1`
+also prints `preview weapons: <count> socket0=<node>`. Dagger item tags
+(`gen_im_wep_mel_dag_*`) resolve to `dagger_variation.gda`.

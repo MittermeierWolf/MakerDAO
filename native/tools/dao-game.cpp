@@ -27,6 +27,7 @@
 #include "dao/ui/options_menu.hpp"
 #include "dao/ui/save_menu.hpp"
 #include "dao/ui/title_screen.hpp"
+#include "viewer/equipment.hpp"
 #include "viewer/appearance.hpp"
 #include "viewer/audio.hpp"
 #include "viewer/player.hpp"
@@ -2496,6 +2497,8 @@ int main(int argc, char** argv) {
   std::string chargen_portrait_key;
   std::string chargen_body_key;
   std::optional<dao::viewer::PlayerBody> chargen_body;
+  std::vector<dao::viewer::ChargenPreviewWeapon> chargen_weapons;
+  std::unique_ptr<dao::viewer::MaterialCache> chargen_materials;
   double chargen_preview_yaw = -0.6;
   bool chargen_preview_dragging = false;
   double chargen_drag_last_x = 0.0;
@@ -2519,6 +2522,24 @@ int main(int argc, char** argv) {
       body_part.palette = &chargen_body->palette;
     }
     parts.push_back(body_part);
+    for (const auto& weapon : chargen_weapons) {
+      if (!weapon.body || !weapon.body->active || weapon.body->live.empty() ||
+          weapon.body->live.size() != weapon.body->items.size()) {
+        continue;
+      }
+      const dao::render::Mat4* node = chargen_body->node_world(weapon.socket);
+      if (node == nullptr) {
+        continue;
+      }
+      dao::viewer::PaperdollPart weapon_part;
+      weapon_part.meshes = &weapon.body->live;
+      weapon_part.items = &weapon.body->items;
+      if (!weapon.body->palette.empty()) {
+        weapon_part.palette = &weapon.body->palette;
+      }
+      weapon_part.model = *node;
+      parts.push_back(weapon_part);
+    }
     std::vector<std::uint8_t> preview;
     if (!dao::viewer::render_paperdoll(parts, 340, 700, preview, chargen_preview_yaw)) {
       return false;
@@ -2596,11 +2617,19 @@ int main(int argc, char** argv) {
         if (body.has_skeleton && body.idle_clip.has_value()) {
           body.advance_animation(0.0, false, false);
         }
+        if (!chargen_materials) {
+          chargen_materials =
+              std::make_unique<dao::viewer::MaterialCache>(*chargen_portrait_manager);
+        }
+        chargen_weapons = dao::viewer::build_chargen_preview_weapons(
+            *chargen_portrait_manager, *chargen_portrait_tables, *chargen_materials,
+            outfit_template);
         chargen_body = std::move(body);
         chargen_body_key = body_key;
       } else {
         chargen_body.reset();
         chargen_body_key.clear();
+        chargen_weapons.clear();
       }
     }
     if (built && chargen_body.has_value()) {
@@ -2638,6 +2667,7 @@ int main(int argc, char** argv) {
     }
     chargen_body.reset();
     chargen_body_key.clear();
+    chargen_weapons.clear();
     chargen_menu.set_portrait({}, 0, 0);
     if (use_vulkan_menu && menu_overlay.ready()) {
       chargen_preview_texture.rgba.clear();

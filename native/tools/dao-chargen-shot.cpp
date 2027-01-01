@@ -16,6 +16,7 @@
 #ifdef DAO_CHARGEN_SHOT_VIEWER
 #include "dao/world/appearance.hpp"
 #include "dao/world/body_parts.hpp"
+#include "viewer/equipment.hpp"
 #include "viewer/audio.hpp"
 #include "viewer/player.hpp"
 #include "viewer/portraits.hpp"
@@ -266,6 +267,31 @@ int main(int argc, char** argv) {
         body_part.palette = &body.palette;
       }
       parts.push_back(body_part);
+      dao::viewer::MaterialCache preview_materials(*portrait_manager);
+      const auto weapons = dao::viewer::build_chargen_preview_weapons(
+          *portrait_manager, *portrait_tables, preview_materials, outfit_template);
+      for (const auto& weapon : weapons) {
+        if (!weapon.body || !weapon.body->active || weapon.body->live.empty() ||
+            weapon.body->live.size() != weapon.body->items.size()) {
+          continue;
+        }
+        const dao::render::Mat4* node = body.node_world(weapon.socket);
+        if (node == nullptr) {
+          continue;
+        }
+        dao::viewer::PaperdollPart weapon_part;
+        weapon_part.meshes = &weapon.body->live;
+        weapon_part.items = &weapon.body->items;
+        if (!weapon.body->palette.empty()) {
+          weapon_part.palette = &weapon.body->palette;
+        }
+        weapon_part.model = *node;
+        parts.push_back(weapon_part);
+      }
+      if (std::getenv("DAO_CHARGEN_OUTFIT_DEBUG") != nullptr) {
+        std::printf("preview weapons: %zu socket0=%s\n", weapons.size(),
+                    weapons.empty() ? "" : weapons.front().socket.c_str());
+      }
       std::vector<std::uint8_t> preview;
       const auto preview_start = std::chrono::steady_clock::now();
       double preview_yaw = -0.6;
