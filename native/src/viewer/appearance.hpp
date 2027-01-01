@@ -265,6 +265,7 @@ struct FaceShadeInputs {
 /// normals (walk-mode player and live actors both need the same shading).
 void apply_morph_face_normal_map(const ResourceManager& manager,
                                  const std::string& material_name,
-                                 const FaceShadeInputs& shade, Batch& batch);
+                                 const FaceShadeInputs& shade, Batch& batch,
+                                 const dao::render::Texture* shared_normal = nullptr);
 
 }  // namespace dao::viewer

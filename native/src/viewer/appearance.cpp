@@ -1,9 +1,92 @@
 // appearance viewer module implementation.
 #include "viewer/appearance.hpp"
+#include <algorithm>
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
+#include <deque>
 #include <limits>
+#include <map>
+#include <set>
+#include <memory>
+#include <string>
+#include <thread>
+#include <vector>
 #include "viewer/common.hpp"
 
 namespace dao::viewer {
+namespace {
+/// Run a per-row pixel pass in parallel. The face bake was ~15 ms of tight
+/// single-threaded pixel loops on every skin/makeup slider tick; splitting rows
+/// across cores brings it into the frame budget with deterministic output.
+template <typename Fn>
+void parallel_rows(int height, Fn&& fn) {
+  if (height <= 0) {
+    return;
+  }
+  unsigned threads = std::thread::hardware_concurrency();
+  if (threads == 0) {
+    threads = 4;
+  }
+  threads = std::clamp(threads, 1U, 8U);
+  if (height < 128 || threads <= 1) {
+    for (int y = 0; y < height; ++y) {
+      fn(y);
+    }
+    return;
+  }
+  const int band = (height + static_cast<int>(threads) - 1) / static_cast<int>(threads);
+  std::vector<std::thread> workers;
+  workers.reserve(threads);
+  for (unsigned worker = 0; worker < threads; ++worker) {
+    const int begin = static_cast<int>(worker) * band;
+    const int end = std::min(height, begin + band);
+    if (begin >= end) {
+      break;
+    }
+    workers.emplace_back([&, begin, end]() {
+      for (int y = begin; y < end; ++y) {
+        fn(y);
+      }
+    });
+  }
+  for (auto& worker : workers) {
+    worker.join();
+  }
+}
+/// Decoded DDS cache for the appearance shading layers (age map, stubble mask,
+/// tattoo mask, face detail normal). Reading/decoding each DDS from the ERF
+/// cost ~3-5 ms per bake/normal rebuild; entries are immutable and shared by
+/// pointer (bounded LRU so slider exploration cannot grow without limit).
+[[nodiscard]] std::shared_ptr<dao::render::Texture> load_dds_shared(
+    const ResourceManager& manager, std::string_view raw_name) {
+  const std::string name = normalized_dds_name(std::string(raw_name));
+  static std::map<std::string, std::shared_ptr<dao::render::Texture>> cache;
+  static std::deque<std::string> order;
+  const auto found = cache.find(name);
+  if (found != cache.end()) {
+    const auto position = std::find(order.begin(), order.end(), name);
+    if (position != order.end()) {
+      order.erase(position);
+    }
+    order.push_back(name);
+    return found->second;
+  }
+  auto texture = std::make_shared<dao::render::Texture>();
+  if (!load_dds_resource(manager, name, *texture) || texture->width <= 0 ||
+      texture->height <= 0) {
+    return nullptr;
+  }
+  cache[name] = texture;
+  order.push_back(name);
+  while (order.size() > 24) {
+    cache.erase(order.front());
+    order.pop_front();
+  }
+  return texture;
+}
+}  // namespace
+
 [[nodiscard]] std::int64_t gff3_integer(const dao::gff3::Struct3& root, std::string_view label,
                                         std::int64_t fallback) {
   const auto* field = root.find(label);
@@ -512,6 +595,34 @@ std::vector<unsigned char> duplicate_flags(const std::vector<dao::world::RenderV
   return flags;
 }
 
+[[nodiscard]] dao::world::RenderModel load_morph_target_model(const ResourceManager& manager,
+                                                             const std::string& weight_mesh) {
+  dao::world::RenderModel target;
+  const std::string entry = weight_mesh.find('.') == std::string::npos
+                                ? weight_mesh + ".mmh"
+                                : weight_mesh;
+  const auto hierarchy_resolution = manager.resolve(entry);
+  if (hierarchy_resolution.missing()) {
+    return target;
+  }
+  try {
+    const auto hierarchy_bytes = manager.read_resolution(hierarchy_resolution);
+    const auto hierarchy = dao::world::parse_mmh(hierarchy_bytes, entry);
+    const std::string mesh_entry = hierarchy.mesh_name.find('.') == std::string::npos
+                                       ? hierarchy.mesh_name + ".msh"
+                                       : hierarchy.mesh_name;
+    const auto mesh_resolution = manager.resolve(mesh_entry);
+    if (!mesh_resolution.missing()) {
+      const auto mesh = dao::world::parse_msh(manager.read_resolution(mesh_resolution),
+                                              hierarchy.mesh_name);
+      target = dao::world::build_render_model(mesh, hierarchy);
+    }
+  } catch (const std::exception&) {
+    target = dao::world::RenderModel{};
+  }
+  return target;
+}
+
 }  // namespace
 
 void apply_head_morph_targets(const ResourceManager& manager, const HeadMorph& morph,
@@ -519,6 +630,61 @@ void apply_head_morph_targets(const ResourceManager& manager, const HeadMorph& m
                               std::unordered_map<std::string, dao::world::RenderModel>& target_cache) {
   if (morph.morph_weights.empty() || model.submeshes.empty()) {
     return;
+  }
+  // Preset/slider changes reference morph-target meshes that may not have been
+  // decoded yet. Loading them lazily one at a time inside the submesh loop
+  // caused 15-40 ms first-use spikes; decode each missing target once (in
+  // parallel across targets when several are new) before applying weights.
+  std::vector<std::pair<std::string, std::string>> missing_targets;
+  std::set<std::string> queued;
+  for (const auto& weight_entry : morph.morph_weights) {
+    if (weight_entry.weight == 0.0F) {
+      continue;
+    }
+    const std::string key = lowered_material(weight_entry.mesh);
+    if (target_cache.find(key) != target_cache.end() || !queued.insert(key).second) {
+      continue;
+    }
+    missing_targets.emplace_back(key, weight_entry.mesh);
+  }
+  if (!missing_targets.empty()) {
+    std::vector<dao::world::RenderModel> loaded(missing_targets.size());
+    unsigned threads = std::thread::hardware_concurrency();
+    if (threads == 0) {
+      threads = 4;
+    }
+    threads = std::clamp(threads, 1U, 8U);
+    threads = std::min<unsigned>(threads, static_cast<unsigned>(missing_targets.size()));
+    if (threads <= 1) {
+      for (std::size_t index = 0; index < missing_targets.size(); ++index) {
+        loaded[index] = load_morph_target_model(manager, missing_targets[index].second);
+      }
+    } else {
+      const std::size_t band =
+          (missing_targets.size() + static_cast<std::size_t>(threads) - 1) /
+          static_cast<std::size_t>(threads);
+      std::vector<std::thread> workers;
+      workers.reserve(threads);
+      for (unsigned worker = 0; worker < threads; ++worker) {
+        const std::size_t begin = static_cast<std::size_t>(worker) * band;
+        const std::size_t end =
+            std::min(missing_targets.size(), begin + band);
+        if (begin >= end) {
+          break;
+        }
+        workers.emplace_back([&, begin, end]() {
+          for (std::size_t index = begin; index < end; ++index) {
+            loaded[index] = load_morph_target_model(manager, missing_targets[index].second);
+          }
+        });
+      }
+      for (auto& worker : workers) {
+        worker.join();
+      }
+    }
+    for (std::size_t index = 0; index < missing_targets.size(); ++index) {
+      target_cache.emplace(missing_targets[index].first, std::move(loaded[index]));
+    }
   }
   for (auto& submesh : model.submeshes) {
     if (submesh.vertices.empty()) {
@@ -540,33 +706,8 @@ void apply_head_morph_targets(const ResourceManager& manager, const HeadMorph& m
         continue;
       }
       const std::string key = lowered_material(weight_entry.mesh);
-      auto cached = target_cache.find(key);
-      if (cached == target_cache.end()) {
-        dao::world::RenderModel target;
-        const std::string entry = weight_entry.mesh.find('.') == std::string::npos
-                                      ? weight_entry.mesh + ".mmh"
-                                      : weight_entry.mesh;
-        const auto hierarchy_resolution = manager.resolve(entry);
-        if (!hierarchy_resolution.missing()) {
-          const auto hierarchy_bytes = manager.read_resolution(hierarchy_resolution);
-          try {
-            const auto hierarchy = dao::world::parse_mmh(hierarchy_bytes, entry);
-            const std::string mesh_entry = hierarchy.mesh_name.find('.') == std::string::npos
-                                               ? hierarchy.mesh_name + ".msh"
-                                               : hierarchy.mesh_name;
-            const auto mesh_resolution = manager.resolve(mesh_entry);
-            if (!mesh_resolution.missing()) {
-              const auto mesh = dao::world::parse_msh(manager.read_resolution(mesh_resolution),
-                                                      hierarchy.mesh_name);
-              target = dao::world::build_render_model(mesh, hierarchy);
-            }
-          } catch (const std::exception&) {
-            target = dao::world::RenderModel{};
-          }
-        }
-        cached = target_cache.emplace(key, std::move(target)).first;
-      }
-      if (cached->second.submeshes.empty()) {
+      const auto cached = target_cache.find(key);
+      if (cached == target_cache.end() || cached->second.submeshes.empty()) {
         continue;
       }
       const dao::world::RenderSubmesh* target_submesh = nullptr;
@@ -1222,10 +1363,19 @@ void apply_head_morph_overrides(const ResourceManager& manager,
                                            const FaceShadeInputs& shade,
                                            dao::render::Texture& output,
                                            bool& palette_baked) {
+  const bool bake_prof = std::getenv("DAO_PLAYER_PROFILE") != nullptr;
+  auto stamp = [] { return std::chrono::steady_clock::now(); };
+  auto elapsed = [](auto a, auto b) {
+    return std::chrono::duration<double, std::milli>(b - a).count();
+  };
+  auto b0 = stamp();
   output = dao::render::Texture{};
   bool loaded = false;
   if (!shade.diffuse.empty()) {
-    loaded = load_dds_resource(manager, normalized_dds_name(shade.diffuse), output);
+    if (const auto diffuse = load_dds_shared(manager, shade.diffuse); diffuse != nullptr) {
+      output = *diffuse;
+      loaded = true;
+    }
   } else if (source.width > 0 && source.height > 0) {
     output = source;
     loaded = true;
@@ -1233,30 +1383,40 @@ void apply_head_morph_overrides(const ResourceManager& manager,
   if (!loaded) {
     return false;
   }
+  auto b1 = stamp();
   if (!shade.age_diffuse.empty() && shade.age_weight > 0.0F) {
-    dao::render::Texture age_texture;
-    if (load_dds_resource(manager, normalized_dds_name(shade.age_diffuse), age_texture) &&
-        age_texture.width == output.width && age_texture.height == output.height) {
+    const auto age_ptr = load_dds_shared(manager, shade.age_diffuse);
+    if (age_ptr != nullptr && age_ptr->width == output.width && age_ptr->height == output.height) {
+      const dao::render::Texture& age_texture = *age_ptr;
       const float weight = std::clamp(shade.age_weight, 0.0F, 1.0F);
       const float inverse = 1.0F - weight;
-      for (std::size_t pixel = 0;
-           pixel + 3 < output.rgba.size() && pixel + 3 < age_texture.rgba.size(); pixel += 4) {
-        for (int channel = 0; channel < 3; ++channel) {
-          const float blended =
-              static_cast<float>(output.rgba[pixel + channel]) * inverse +
-              static_cast<float>(age_texture.rgba[pixel + channel]) * weight;
-          output.rgba[pixel + channel] =
-              static_cast<std::uint8_t>(std::clamp(blended + 0.5F, 0.0F, 255.0F));
+      parallel_rows(output.height, [&](int y) {
+        for (std::int32_t x = 0; x < output.width; ++x) {
+          const std::size_t pixel =
+              (static_cast<std::size_t>(y) * static_cast<std::size_t>(output.width) +
+               static_cast<std::size_t>(x)) *
+              4;
+          if (pixel + 3 >= output.rgba.size() || pixel + 3 >= age_texture.rgba.size()) {
+            continue;
+          }
+          for (int channel = 0; channel < 3; ++channel) {
+            const float blended =
+                static_cast<float>(output.rgba[pixel + channel]) * inverse +
+                static_cast<float>(age_texture.rgba[pixel + channel]) * weight;
+            output.rgba[pixel + channel] =
+                static_cast<std::uint8_t>(std::clamp(blended + 0.5F, 0.0F, 255.0F));
+          }
         }
-      }
+      });
     }
   }
+  auto b2 = stamp();
   palette_baked = shade.has_tint_mask_colours && tint_mask != nullptr &&
                   tint_mask->width > 0 && output.width > 0 && output.height > 0;
   if (palette_baked) {
     const auto& mask_texture = *tint_mask;
     const auto& diffuse_opacity = shade.tint_mask_colours[0];
-    for (std::int32_t y = 0; y < output.height; ++y) {
+    parallel_rows(output.height, [&](int y) {
       const int my = std::clamp(static_cast<int>((y * mask_texture.height) / output.height),
                                 0, mask_texture.height - 1);
       for (std::int32_t x = 0; x < output.width; ++x) {
@@ -1287,19 +1447,18 @@ void apply_head_morph_overrides(const ResourceManager& manager,
               std::clamp(result[component] + 0.5F, 0.0F, 255.0F));
         }
       }
-    }
+    });
   }
+  auto b3 = stamp();
   if (face_hair_active(shade) && output.width > 0 && output.height > 0) {
-    dao::render::Texture stubble;
-    const std::string stubble_name =
-        normalized_dds_name(shade.brow_stubble.empty() ? "uh_hed_stb_0t.dds"
-                                                       : shade.brow_stubble);
-    if (load_dds_resource(manager, stubble_name, stubble) && stubble.width > 0 &&
-        stubble.height > 0) {
+    const auto stubble_ptr = load_dds_shared(
+        manager, shade.brow_stubble.empty() ? "uh_hed_stb_0t.dds" : shade.brow_stubble);
+    if (stubble_ptr != nullptr && stubble_ptr->width > 0 && stubble_ptr->height > 0) {
+      const dao::render::Texture& stubble = *stubble_ptr;
       const float hair_r = std::clamp(shade.hair_colour[0], 0.0F, 1.0F) * 255.0F;
       const float hair_g = std::clamp(shade.hair_colour[1], 0.0F, 1.0F) * 255.0F;
       const float hair_b = std::clamp(shade.hair_colour[2], 0.0F, 1.0F) * 255.0F;
-      for (std::int32_t y = 0; y < output.height; ++y) {
+      parallel_rows(output.height, [&](int y) {
         const int sy = std::clamp(static_cast<int>((y * stubble.height) / output.height), 0,
                                   stubble.height - 1);
         for (std::int32_t x = 0; x < output.width; ++x) {
@@ -1336,10 +1495,17 @@ void apply_head_morph_overrides(const ResourceManager& manager,
                 std::clamp(blended + 0.5F, 0.0F, 255.0F));
           }
         }
-      }
+      });
     }
   }
+  auto b4 = stamp();
   static_cast<void>(apply_tattoo_layer(manager, shade, output));
+  auto b5 = stamp();
+  if (bake_prof) {
+    std::fprintf(stderr, "face bake: src=%.2f age=%.2f palette=%.2f stubble=%.2f tattoo=%.2f total=%.2f\n",
+                 elapsed(b0, b1), elapsed(b1, b2), elapsed(b2, b3), elapsed(b3, b4),
+                 elapsed(b4, b5), elapsed(b0, b5));
+  }
   return true;
 }
 
@@ -1357,15 +1523,15 @@ void apply_head_morph_overrides(const ResourceManager& manager,
   if (total_weight <= 0.0001F) {
     return false;
   }
-  dao::render::Texture mask;
-  if (!load_dds_resource(manager, normalized_dds_name(shade.tattoo_mask), mask) ||
-      mask.width <= 0 || mask.height <= 0) {
+  const auto mask_ptr = load_dds_shared(manager, shade.tattoo_mask);
+  if (mask_ptr == nullptr || mask_ptr->width <= 0 || mask_ptr->height <= 0) {
     return false;
   }
+  const dao::render::Texture& mask = *mask_ptr;
   const float colour[3] = {std::clamp(shade.tattoo_colour[0], 0.0F, 1.0F) * 255.0F,
                            std::clamp(shade.tattoo_colour[1], 0.0F, 1.0F) * 255.0F,
                            std::clamp(shade.tattoo_colour[2], 0.0F, 1.0F) * 255.0F};
-  for (std::int32_t y = 0; y < face_texture.height; ++y) {
+  parallel_rows(face_texture.height, [&](int y) {
     const int my = std::clamp(static_cast<int>((y * mask.height) / face_texture.height), 0,
                               mask.height - 1);
     for (std::int32_t x = 0; x < face_texture.width; ++x) {
@@ -1392,7 +1558,7 @@ void apply_head_morph_overrides(const ResourceManager& manager,
             static_cast<std::uint8_t>(std::clamp(blended + 0.5F, 0.0F, 255.0F));
       }
     }
-  }
+  });
   return true;
 }
 
@@ -1400,55 +1566,102 @@ void apply_head_morph_overrides(const ResourceManager& manager,
 /// normals (walk-mode player and live actors both need the same shading).
 void apply_morph_face_normal_map(const ResourceManager& manager,
                                  const std::string& material_name,
-                                 const FaceShadeInputs& shade, Batch& batch) {
+                                 const FaceShadeInputs& shade, Batch& batch,
+                                 const dao::render::Texture* shared_normal) {
   if (batch.vertices.empty()) {
+    return;
+  }
+  // Fast path: the shared material cache already decoded and unpacked the
+  // material's normal map (DXT5nm). Reusing it avoids re-reading/unpacking the
+  // DDS on every chargen slider tick; only the cheap per-vertex lookup remains.
+  if (shared_normal != nullptr && shared_normal->width > 0 && shared_normal->height > 0 &&
+      shade.normal.empty() &&
+      (shade.age_normal.empty() || shade.age_weight <= 0.0F)) {
+    apply_vertex_normal_map(batch, *shared_normal);
     return;
   }
   std::string normal_name = shade.normal;
   if (normal_name.empty()) {
     normal_name = material_texture_name(manager, material_name, "mml_tNormalMap");
   }
-  dao::render::Texture normal_map;
-  if (normal_name.empty() ||
-      !load_dds_resource(manager, normalized_dds_name(normal_name), normal_map)) {
+  if (normal_name.empty()) {
     return;
   }
-  unpack_dxt5nm_normal(normal_map);
-  if (!shade.age_normal.empty() && shade.age_weight > 0.0F) {
-    dao::render::Texture age_normal;
-    if (load_dds_resource(manager, normalized_dds_name(shade.age_normal), age_normal) &&
-        age_normal.width == normal_map.width && age_normal.height == normal_map.height) {
-      unpack_dxt5nm_normal(age_normal);
-      const float weight = std::clamp(shade.age_weight, 0.0F, 1.0F);
-      const float inverse = 1.0F - weight;
-      for (std::size_t pixel = 0;
-           pixel + 3 < normal_map.rgba.size() && pixel + 3 < age_normal.rgba.size();
-           pixel += 4) {
-        float vector[3]{};
-        for (int channel = 0; channel < 3; ++channel) {
-          const float base_value =
-              static_cast<float>(normal_map.rgba[pixel + channel]) / 127.5F - 1.0F;
-          const float age_value =
-              static_cast<float>(age_normal.rgba[pixel + channel]) / 127.5F - 1.0F;
-          vector[channel] = base_value * inverse + age_value * weight;
-        }
-        const float length =
-            std::sqrt(vector[0] * vector[0] + vector[1] * vector[1] + vector[2] * vector[2]);
-        if (length < 1e-5F) {
-          vector[2] = 1.0F;
-        } else {
-          for (int channel = 0; channel < 3; ++channel) {
-            vector[channel] /= length;
+  const bool use_age = !shade.age_normal.empty() && shade.age_weight > 0.0F;
+  std::string cache_key = normalized_dds_name(normal_name);
+  if (use_age) {
+    char suffix[48];
+    std::snprintf(suffix, sizeof(suffix), "|%s|%.5f", normalized_dds_name(shade.age_normal).c_str(),
+                  static_cast<double>(std::clamp(shade.age_weight, 0.0F, 1.0F)));
+    cache_key += suffix;
+  }
+  // Decoding a DXT5nm DDS and unpacking/blending every pixel cost ~11 ms on
+  // each chargen rebuild even for sliders that do not touch the face normal;
+  // cache the processed map by its source resources (bounded LRU).
+  static std::map<std::string, std::shared_ptr<dao::render::Texture>> normal_cache;
+  static std::deque<std::string> normal_order;
+  auto found = normal_cache.find(cache_key);
+  std::shared_ptr<dao::render::Texture> cached_normal;
+  if (found != normal_cache.end()) {
+    cached_normal = found->second;
+  } else {
+    const auto base_normal = load_dds_shared(manager, normal_name);
+    if (base_normal == nullptr) {
+      return;
+    }
+    auto processed = std::make_shared<dao::render::Texture>(*base_normal);
+    unpack_dxt5nm_normal(*processed);
+    if (use_age) {
+      const auto age_ptr = load_dds_shared(manager, shade.age_normal);
+      if (age_ptr != nullptr && age_ptr->width == processed->width &&
+          age_ptr->height == processed->height) {
+        dao::render::Texture age_normal = *age_ptr;
+        unpack_dxt5nm_normal(age_normal);
+        const float weight = std::clamp(shade.age_weight, 0.0F, 1.0F);
+        const float inverse = 1.0F - weight;
+        parallel_rows(processed->height, [&](int y) {
+          for (std::int32_t x = 0; x < processed->width; ++x) {
+            const std::size_t pixel =
+                (static_cast<std::size_t>(y) * static_cast<std::size_t>(processed->width) +
+                 static_cast<std::size_t>(x)) *
+                4;
+            if (pixel + 3 >= processed->rgba.size() || pixel + 3 >= age_normal.rgba.size()) {
+              continue;
+            }
+            float vector[3]{};
+            for (int channel = 0; channel < 3; ++channel) {
+              const float base_value =
+                  static_cast<float>(processed->rgba[pixel + channel]) / 127.5F - 1.0F;
+              const float age_value =
+                  static_cast<float>(age_normal.rgba[pixel + channel]) / 127.5F - 1.0F;
+              vector[channel] = base_value * inverse + age_value * weight;
+            }
+            const float length =
+                std::sqrt(vector[0] * vector[0] + vector[1] * vector[1] + vector[2] * vector[2]);
+            if (length < 1e-5F) {
+              vector[2] = 1.0F;
+            } else {
+              for (int channel = 0; channel < 3; ++channel) {
+                vector[channel] /= length;
+              }
+            }
+            for (int channel = 0; channel < 3; ++channel) {
+              processed->rgba[pixel + channel] = static_cast<std::uint8_t>(std::clamp(
+                  (vector[channel] * 0.5F + 0.5F) * 255.0F + 0.5F, 0.0F, 255.0F));
+            }
           }
-        }
-        for (int channel = 0; channel < 3; ++channel) {
-          normal_map.rgba[pixel + channel] = static_cast<std::uint8_t>(std::clamp(
-              (vector[channel] * 0.5F + 0.5F) * 255.0F + 0.5F, 0.0F, 255.0F));
-        }
+        });
       }
     }
+    cached_normal = processed;
+    normal_cache[cache_key] = cached_normal;
+    normal_order.push_back(cache_key);
+    while (normal_order.size() > 8) {
+      normal_cache.erase(normal_order.front());
+      normal_order.pop_front();
+    }
   }
-  apply_vertex_normal_map(batch, normal_map);
+  apply_vertex_normal_map(batch, *cached_normal);
 }
 
 }  // namespace dao::viewer

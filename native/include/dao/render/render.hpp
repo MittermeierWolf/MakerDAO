@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -51,9 +52,43 @@ struct Vertex {
 };
 
 /// Immutable geometry, shared by every draw that references it.
+/// Monotonic cookie assigned to every distinct resource object. Caching
+/// backends key resources by address; when an owner frees a resource and a new
+/// one is allocated at the same address (frequent during chargen rebuilds),
+/// the cookie changes and forces a fresh upload instead of stale GPU data.
+inline std::uint64_t next_resource_instance() {
+  static std::atomic<std::uint64_t> counter{1};
+  return counter.fetch_add(1, std::memory_order_relaxed);
+}
+
 struct MeshData {
   std::vector<Vertex> vertices;
   std::vector<std::uint32_t> indices;
+  std::uint64_t instance_id = next_resource_instance();
+
+  MeshData() = default;
+  MeshData(const MeshData& other)
+      : vertices(other.vertices), indices(other.indices),
+        instance_id(next_resource_instance()) {}
+  MeshData& operator=(const MeshData& other) {
+    if (this != &other) {
+      vertices = other.vertices;
+      indices = other.indices;
+      instance_id = next_resource_instance();
+    }
+    return *this;
+  }
+  MeshData(MeshData&& other) noexcept
+      : vertices(std::move(other.vertices)), indices(std::move(other.indices)),
+        instance_id(other.instance_id) {}
+  MeshData& operator=(MeshData&& other) noexcept {
+    if (this != &other) {
+      vertices = std::move(other.vertices);
+      indices = std::move(other.indices);
+      instance_id = other.instance_id;
+    }
+    return *this;
+  }
 };
 
 /// Display/post-processing settings matching the original Video options and
@@ -83,6 +118,41 @@ struct Texture {
   /// Screen-space overlays sample 1:1 and do not need a mip chain; skipping
   /// it keeps per-redraw uploads cheap.
   bool mipmaps = true;
+  /// Object identity cookie (see next_resource_instance): detects a new
+  /// texture object allocated at a previously cached address.
+  std::uint64_t instance_id = next_resource_instance();
+
+  Texture() = default;
+  Texture(const Texture& other)
+      : width(other.width), height(other.height), rgba(other.rgba),
+        revision(other.revision), mipmaps(other.mipmaps),
+        instance_id(next_resource_instance()) {}
+  Texture& operator=(const Texture& other) {
+    if (this != &other) {
+      width = other.width;
+      height = other.height;
+      rgba = other.rgba;
+      revision = other.revision;
+      mipmaps = other.mipmaps;
+      instance_id = next_resource_instance();
+    }
+    return *this;
+  }
+  Texture(Texture&& other) noexcept
+      : width(other.width), height(other.height), rgba(std::move(other.rgba)),
+        revision(other.revision), mipmaps(other.mipmaps),
+        instance_id(other.instance_id) {}
+  Texture& operator=(Texture&& other) noexcept {
+    if (this != &other) {
+      width = other.width;
+      height = other.height;
+      rgba = std::move(other.rgba);
+      revision = other.revision;
+      mipmaps = other.mipmaps;
+      instance_id = other.instance_id;
+    }
+    return *this;
+  }
 };
 
 /// How a draw combines with what is already in the colour buffer.

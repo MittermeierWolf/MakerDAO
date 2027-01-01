@@ -19,6 +19,10 @@ namespace dao::ui {
 inline constexpr double kChargenStageWidth = 1024.0;
 inline constexpr double kChargenStageHeight = 768.0;
 inline constexpr int kChargenPanelLeft = 492;
+/// The appearance category list starts at stage x=367; clicks left of it can
+/// orbit the 3D turntable, clicks at/right of it belong to the UI even though
+/// the list overlaps the left preview field.
+inline constexpr double kChargenDragRight = 366.0;
 
 /// The five Scaleform scenes of chargen.gfx, in flow order.
 enum class ChargenScreen : int {

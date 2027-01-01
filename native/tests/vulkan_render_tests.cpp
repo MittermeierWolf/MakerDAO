@@ -2,6 +2,7 @@
 #include <cstdlib>
 #include <iostream>
 #include <memory>
+#include <new>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -263,6 +264,77 @@ int main() {
         std::cout << "tiled draws " << count << " mean difference " << tile_difference << '\n';
         CHECK(tile_difference < 8.0);
       }
+    }
+
+    // Address reuse: chargen rebuilds destroy a body and allocate the next one
+    // at the same heap addresses. A texture or mesh object replaced at an
+    // already-cached address must upload its new contents, not reuse stale GPU
+    // resources keyed by pointer.
+    {
+      alignas(Texture) unsigned char texture_storage[sizeof(Texture)];
+      auto* reused = new (texture_storage) Texture();
+      reused->width = 2;
+      reused->height = 2;
+      reused->mipmaps = false;
+      reused->rgba = {220, 30, 30, 255, 220, 30, 30, 255, 220, 30, 30, 255,
+                      220, 30, 30, 255};
+      DrawItem red_item;
+      red_item.mesh = &mesh;
+      red_item.texture = reused;
+      red_item.lit = false;
+      vulkan->begin_frame(32, 32, Color{0, 0, 0, 255});
+      vulkan->draw(red_item);
+      const auto red_surface = vulkan->resolve();
+      const auto* red_pixel = red_surface.pixel(16, 16);
+      CHECK(red_pixel != nullptr && red_pixel[0] > 180 && red_pixel[2] < 80);
+      reused->~Texture();
+
+      auto* replaced = new (texture_storage) Texture();
+      replaced->width = 2;
+      replaced->height = 2;
+      replaced->mipmaps = false;
+      replaced->rgba = {30, 30, 220, 255, 30, 30, 220, 255, 30, 30, 220, 255,
+                        30, 30, 220, 255};
+      CHECK(replaced == reused);
+      DrawItem blue_item = red_item;
+      blue_item.texture = replaced;
+      vulkan->begin_frame(32, 32, Color{0, 0, 0, 255});
+      vulkan->draw(blue_item);
+      const auto blue_surface = vulkan->resolve();
+      const auto* blue_pixel = blue_surface.pixel(16, 16);
+      CHECK(blue_pixel != nullptr && blue_pixel[2] > 180 && blue_pixel[0] < 80);
+      replaced->~Texture();
+    }
+    {
+      alignas(MeshData) unsigned char mesh_storage[sizeof(MeshData)];
+      auto* reused_mesh = new (mesh_storage) MeshData(quad());
+      DrawItem left_item;
+      left_item.mesh = reused_mesh;
+      left_item.lit = false;
+      left_item.colour = Color{220, 220, 220, 255};
+      left_item.transform = clip_tile(-0.5F, 0.0F, 0.25F);
+      vulkan->begin_frame(32, 32, Color{0, 0, 0, 255});
+      vulkan->draw(left_item);
+      const auto left_surface = vulkan->resolve();
+      const auto* left_pixel = left_surface.pixel(8, 16);
+      const auto* right_pixel = left_surface.pixel(24, 16);
+      CHECK(left_pixel != nullptr && left_pixel[0] > 180);
+      CHECK(right_pixel != nullptr && right_pixel[0] < 30);
+      reused_mesh->~MeshData();
+
+      auto* replaced_mesh = new (mesh_storage) MeshData(quad());
+      CHECK(replaced_mesh == reused_mesh);
+      DrawItem right_item = left_item;
+      right_item.mesh = replaced_mesh;
+      right_item.transform = clip_tile(0.5F, 0.0F, 0.25F);
+      vulkan->begin_frame(32, 32, Color{0, 0, 0, 255});
+      vulkan->draw(right_item);
+      const auto right_surface = vulkan->resolve();
+      const auto* moved_left = right_surface.pixel(8, 16);
+      const auto* moved_right = right_surface.pixel(24, 16);
+      CHECK(moved_left != nullptr && moved_left[0] < 30);
+      CHECK(moved_right != nullptr && moved_right[0] > 180);
+      replaced_mesh->~MeshData();
     }
 
     // Coplanar draws: two quads at identical depth. Whichever wins decides

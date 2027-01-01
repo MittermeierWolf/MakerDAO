@@ -25,8 +25,10 @@ struct PlayerBody {
   /// Stable material names referenced by DrawItem::debug_name (the portrait
   /// head-part filter reads them).
   std::vector<std::string> material_names;
-  /// Morph-baked face textures referenced by DrawItems (stable addresses).
-  std::vector<std::unique_ptr<dao::render::Texture>> morph_textures;
+  /// Morph-baked face textures referenced by DrawItems (stable addresses;
+  /// shared so identical face settings reuse one baked texture and its GPU
+  /// upload across body rebuilds).
+  std::vector<std::shared_ptr<dao::render::Texture>> morph_textures;
   std::array<double, 3> position{0.0, 0.0, 0.0};
   std::array<double, 4> orientation{0.0, 0.0, 0.0, 1.0};
   /// Skeleton shared by the assembled body parts and the three out-of-combat

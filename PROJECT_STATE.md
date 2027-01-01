@@ -1145,7 +1145,25 @@ frames; UI chrome/overlay quads deferred after post), with the idle pose and
 haze animated on the GPU and no CPU rasterisation or readback; the software
 fallback stays dirty-driven with a 1080 internal cap and frozen pose. Verified
 live under Xvfb at 1920x1080; ctest 56/56, pytest 529/20 skipped. Details in
-`docs/native/phase-171-chargen-live-stage.md`.
+`docs/native/phase-171-chargen-live-stage.md.
+
+## Phase 172 — Chargen slider integrity and frame-spike removal
+
+Fixed the Vulkan chargen corruption (hair/slider changes turning into wrong
+skin/tattoo/armor textures, especially on elf and after switching race): the
+GPU backend cached images/meshes by raw pointer and the rebuild loop reused
+freed `Texture`/`MeshData` addresses across bodies. `Texture`/`MeshData` now
+carry monotonic `instance_id` cookies and `VulkanBackend` re-uploads on id
+mismatch; `vulkan_render_tests` has a same-address placement-new regression.
+Slider-tick rebuilds dropped from ~110–150 ms to ~2–2.6 ms body + ~2.3 ms
+portrait (shared persistent material cache, bounded mesh/morph-target/face/
+normal/DDS caches, parallel morph-target decode and face pixel passes, moved
+live vertices, cached idle clip); unseen preset/complexion/hair asset first use
+still costs ~15–40 ms once. Also stopped appearance category clicks (stage x
+367–491) from starting the 3D turntable drag (`kChargenDragRight = 366`).
+Verified live under Xvfb (rapid sliders -> race switch back to human coherent),
+ctest 56/56, pytest 529/20 skipped. Details in
+`docs/native/phase-172-chargen-slider-integrity.md`.
 
 ## Next Move
 

@@ -89,7 +89,10 @@ void load_area_materials(MaterialLoadingState& state) {
   auto& cache = material_resource_cache();
   std::vector<const MaterialResources*> resource_ptrs(unique_materials.size(), nullptr);
   for (std::size_t index = 0; index < unique_materials.size(); ++index) {
-    auto inserted = cache.emplace(unique_materials[index], std::move(loaded[index]));
+    // Replace any partially populated entry (e.g. the chargen body cache only
+    // decodes diffuse/tint): this caller needs normals/specular masks too.
+    auto inserted = cache.try_emplace(unique_materials[index]);
+    inserted.first->second = std::move(loaded[index]);
     resource_ptrs[index] = &inserted.first->second;
   }
 

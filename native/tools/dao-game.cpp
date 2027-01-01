@@ -2705,6 +2705,18 @@ int main(int argc, char** argv) {
         std::string("player_placeholder_") + race_token + "_" + gender_token;
     std::string error;
     const bool has_morph_overrides = dao::tools::has_any_overrides(morph_overrides);
+    const bool chargen_timing = std::getenv("DAO_CHARGEN_TIMING") != nullptr;
+    const auto timing_start = std::chrono::steady_clock::now();
+    auto timing_marks = timing_start;
+    auto timing_ms = [&](const char* stage) {
+      if (!chargen_timing) {
+        return;
+      }
+      const auto now = std::chrono::steady_clock::now();
+      std::fprintf(stderr, "chargen rebuild %s: %.2f ms\n", stage,
+                   std::chrono::duration<double, std::milli>(now - timing_marks).count());
+      timing_marks = now;
+    };
     bool built = chargen_body.has_value();
     if (body_changed) {
       const std::string outfit_template = dao::content::chargen_outfit_template(
@@ -2714,6 +2726,7 @@ int main(int argc, char** argv) {
           body, *chargen_portrait_manager, *chargen_portrait_appearances,
           *chargen_portrait_tables, player_template, error, preset,
           has_morph_overrides ? &morph_overrides : nullptr, nullptr, outfit_template);
+      timing_ms("build_player_body");
       if (built) {
         dao::viewer::load_player_idle_clip(*chargen_portrait_manager, body);
         if (body.has_skeleton && body.idle_clip.has_value()) {
@@ -2723,11 +2736,14 @@ int main(int argc, char** argv) {
           chargen_materials =
               std::make_unique<dao::viewer::MaterialCache>(*chargen_portrait_manager);
         }
+        timing_ms("idle clip");
         chargen_weapons = dao::viewer::build_chargen_preview_weapons(
             *chargen_portrait_manager, *chargen_portrait_tables, *chargen_materials,
             outfit_template);
+        timing_ms("weapons");
         chargen_body = std::move(body);
         chargen_body_key = body_key;
+        timing_ms("move body");
       } else {
         chargen_body.reset();
         chargen_body_key.clear();
@@ -2756,6 +2772,7 @@ int main(int argc, char** argv) {
         expression_palette = dao::viewer::clip_skin_palette(
             chargen_body->skeleton, expression_clip, portrait_settings.expression);
       }
+      timing_ms("expression palette");
       if (dao::viewer::render_head_portrait(
               chargen_body->live, chargen_body->items, 128, portrait, portrait_options,
               expression_palette.empty() ? nullptr : &expression_palette)) {
@@ -2763,9 +2780,11 @@ int main(int argc, char** argv) {
       } else {
         chargen_menu.set_portrait({}, 0, 0);
       }
+      timing_ms("portrait render");
       if (body_changed) {
         update_chargen_preview(0.0);
       }
+      timing_ms("preview prepare");
       return;
     }
     chargen_body.reset();
@@ -3900,7 +3919,11 @@ int main(int argc, char** argv) {
         double sx = 0.0;
         double sy = 0.0;
         if (chargen_stage_from_window(event.button.x, event.button.y, sx, sy)) {
-          if (sx <= static_cast<double>(dao::ui::kChargenPanelLeft) && sy >= 0.0 &&
+          if (std::getenv("DAO_CHARGEN_INPUT_DEBUG") != nullptr) {
+            std::fprintf(stderr, "chargen click win %d,%d -> stage %.1f,%.1f\n", event.button.x,
+                         event.button.y, sx, sy);
+          }
+          if (sx <= dao::ui::kChargenDragRight && sy >= 0.0 &&
               sy <= dao::ui::kChargenStageHeight) {
             // Left-drag in the 3D stage orbits the character turntable.
             chargen_preview_dragging = true;

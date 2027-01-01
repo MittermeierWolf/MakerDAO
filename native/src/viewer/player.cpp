@@ -3,7 +3,142 @@
 #include <unordered_map>
 #include "viewer/common.hpp"
 
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
+#include <deque>
+#include <map>
+#include <memory>
+#include <string>
+
 namespace dao::viewer {
+namespace {
+struct PlayerBuildProfiler {
+  bool enabled = false;
+  double mmh_ms = 0.0;
+  double msh_ms = 0.0;
+  double model_ms = 0.0;
+  double morph_ms = 0.0;
+  double skin_ms = 0.0;
+  double append_ms = 0.0;
+  double material_ms = 0.0;
+  double face_ms = 0.0;
+  double face_normal_ms = 0.0;
+  double template_ms = 0.0;
+  double assemble_ms = 0.0;
+  PlayerBuildProfiler() : enabled(std::getenv("DAO_PLAYER_PROFILE") != nullptr) {}
+  using Clock = std::chrono::steady_clock;
+  [[nodiscard]] static Clock::time_point now() { return Clock::now(); }
+  static double ms(Clock::time_point a, Clock::time_point b) {
+    return std::chrono::duration<double, std::milli>(b - a).count();
+  }
+  ~PlayerBuildProfiler() {
+    if (!enabled) return;
+    std::fprintf(stderr,
+                 "player build: mesh mmh=%.1f msh=%.1f model=%.1f morph=%.1f skin=%.1f append=%.1f "
+                 "materials=%.1f face=%.1f face_nm=%.1f template=%.1f assemble=%.1f ms\n",
+                 mmh_ms, msh_ms, model_ms, morph_ms, skin_ms, append_ms, material_ms, face_ms,
+                 face_normal_ms, template_ms, assemble_ms);
+  }
+};
+}  // namespace
+
+namespace {
+struct MorphFaceCacheValue {
+  std::shared_ptr<dao::render::Texture> texture;
+};
+
+struct MorphFaceCache {
+  std::map<std::string, MorphFaceCacheValue> cache;
+  std::deque<std::string> order;
+};
+
+[[nodiscard]] MorphFaceCache& morph_face_cache() {
+  static MorphFaceCache shared;
+  return shared;
+}
+
+/// Bounded cache of baked face textures keyed by the complete FaceShadeInputs
+/// state. Shape sliders (eyes/nose/mouth/jaw/neck) and hair/beard mesh changes
+/// leave the face palette identical, so this turns their repeated 15 ms CPU
+/// re-bake into a pointer lookup while keeping GPU texture addresses stable.
+[[nodiscard]] std::string morph_face_cache_key(const std::string& material_name,
+                                               const FaceShadeInputs& shade) {
+  std::string key;
+  key.reserve(512);
+  auto add_float = [&](float value) {
+    char buffer[32];
+    std::snprintf(buffer, sizeof(buffer), "%.5f,", static_cast<double>(value));
+    key += buffer;
+  };
+  key += material_name;
+  key += '|';
+  key += shade.diffuse;
+  key += '|';
+  key += shade.age_diffuse;
+  key += '|';
+  key += shade.normal;
+  key += '|';
+  key += shade.age_normal;
+  key += '|';
+  key += shade.brow_stubble;
+  key += '|';
+  add_float(shade.age_weight);
+  key += shade.has_tint_mask_colours ? "1" : "0";
+  key += shade.has_facial_hair ? "1" : "0";
+  key += shade.has_tattoo ? "1" : "0";
+  key += '|';
+  for (const auto& row : shade.tint_mask_colours) {
+    for (const float value : row) {
+      add_float(value);
+    }
+  }
+  for (const auto& row : shade.hair_weights) {
+    for (const float value : row) {
+      add_float(value);
+    }
+  }
+  for (const float value : shade.hair_colour) {
+    add_float(value);
+  }
+  for (const float value : shade.tattoo_weights) {
+    add_float(value);
+  }
+  for (const float value : shade.tattoo_colour) {
+    add_float(value);
+  }
+  key += '|';
+  key += shade.tattoo_mask;
+  return key;
+}
+
+[[nodiscard]] std::shared_ptr<dao::render::Texture> lookup_cached_face_texture(
+    const std::string& key) {
+  auto& shared = morph_face_cache();
+  const auto found = shared.cache.find(key);
+  if (found == shared.cache.end()) {
+    return nullptr;
+  }
+  const auto position = std::find(shared.order.begin(), shared.order.end(), key);
+  if (position != shared.order.end()) {
+    shared.order.erase(position);
+  }
+  shared.order.push_back(key);
+  return found->second.texture;
+}
+
+void store_cached_face_texture(const std::string& key,
+                               std::shared_ptr<dao::render::Texture> texture) {
+  auto& shared = morph_face_cache();
+  shared.cache[key] = MorphFaceCacheValue{std::move(texture)};
+  shared.order.push_back(key);
+  while (shared.order.size() > 8) {
+    shared.cache.erase(shared.order.front());
+    shared.order.pop_front();
+  }
+}
+}  // namespace
+
 /// Assemble one creature template (``.utc``) into the player's model-space
 /// batches. Returns false and fills ``error`` when the template, appearance or
 /// meshes cannot be read.
@@ -56,6 +191,8 @@ bool build_player_body(PlayerBody& body, const ResourceManager& manager,
   if (appearance->anim_run_speed > 0.0) {
     body.jog_animation_rate = appearance->game_run_speed / appearance->anim_run_speed;
   }
+  PlayerBuildProfiler profiler;
+  const auto t_template0 = PlayerBuildProfiler::now();
   HeadMorph morph;
   if (const auto* appearance_data = document.root->find("Appearance Data");
       appearance_data != nullptr) {
@@ -108,6 +245,7 @@ bool build_player_body(PlayerBody& body, const ResourceManager& manager,
       }
     }
   }
+  const auto t_assemble0 = PlayerBuildProfiler::now();
   std::vector<std::string> meshes = appearance->mesh_names();
   bool wears_helmet = false;
   if (appearance->model.empty()) {
@@ -174,60 +312,105 @@ bool build_player_body(PlayerBody& body, const ResourceManager& manager,
     }
     meshes = std::move(unique);
   }
+  profiler.assemble_ms = PlayerBuildProfiler::ms(t_assemble0, PlayerBuildProfiler::now());
+  profiler.template_ms = PlayerBuildProfiler::ms(t_template0, PlayerBuildProfiler::now()) -
+                         profiler.assemble_ms;
   body.geometry.begin_actor();
   bool any = false;
-  std::unordered_map<std::string, dao::world::RenderModel> morph_target_cache;
-  for (const auto& mesh_name : meshes) {
-    const auto hierarchy_resolution = manager.resolve(mesh_name);
-    if (hierarchy_resolution.missing()) {
-      continue;
-    }
-    const auto hierarchy_bytes = manager.read_resolution(hierarchy_resolution);
+  // Morph-target head meshes are immutable game data shared by every preset
+  // and slider rebuild; decoding them once avoids re-reading/parsing ~20 meshes
+  // on every chargen slider tick.
+  static std::unordered_map<std::string, dao::world::RenderModel> morph_target_cache;
+  struct CachedPlayerMesh {
     dao::world::ModelHierarchy hierarchy;
-    try {
-      hierarchy = dao::world::parse_mmh(hierarchy_bytes, mesh_name);
-    } catch (const std::exception&) {
-      continue;
+    dao::world::RenderModel model;
+    dao::world::SkinData skin;
+    bool skeleton_ok = false;
+    dao::world::Skeleton skeleton;
+  };
+  // Base body/armor/hair mesh models never change across morph slider ticks
+  // (morph targets are applied to a copy below); parsing them from disk each
+  // tick cost ~4-5 ms per rebuild.
+  static std::unordered_map<std::string, CachedPlayerMesh> body_mesh_cache;
+  if (body_mesh_cache.size() > 192) {
+    body_mesh_cache.clear();
+  }
+  if (morph_target_cache.size() > 256) {
+    morph_target_cache.clear();
+  }
+  for (const auto& mesh_name : meshes) {
+    auto cached_mesh = body_mesh_cache.find(mesh_name);
+    if (cached_mesh == body_mesh_cache.end()) {
+      const auto hierarchy_resolution = manager.resolve(mesh_name);
+      if (hierarchy_resolution.missing()) {
+        continue;
+      }
+      const auto t_mmh0 = PlayerBuildProfiler::now();
+      const auto hierarchy_bytes = manager.read_resolution(hierarchy_resolution);
+      CachedPlayerMesh entry;
+      try {
+        entry.hierarchy = dao::world::parse_mmh(hierarchy_bytes, mesh_name);
+      } catch (const std::exception&) {
+        continue;
+      }
+      profiler.mmh_ms += PlayerBuildProfiler::ms(t_mmh0, PlayerBuildProfiler::now());
+      const std::string mesh_entry = entry.hierarchy.mesh_name.find('.') == std::string::npos
+                                         ? entry.hierarchy.mesh_name + ".msh"
+                                         : entry.hierarchy.mesh_name;
+      const auto mesh_resolution = manager.resolve(mesh_entry);
+      if (mesh_resolution.missing()) {
+        continue;
+      }
+      const auto t_msh0 = PlayerBuildProfiler::now();
+      dao::world::Mesh mesh;
+      try {
+        mesh = dao::world::parse_msh(manager.read_resolution(mesh_resolution),
+                                     entry.hierarchy.mesh_name);
+      } catch (const std::exception&) {
+        continue;
+      }
+      profiler.msh_ms += PlayerBuildProfiler::ms(t_msh0, PlayerBuildProfiler::now());
+      const auto t_model0 = PlayerBuildProfiler::now();
+      entry.model = dao::world::build_render_model(mesh, entry.hierarchy);
+      profiler.model_ms += PlayerBuildProfiler::ms(t_model0, PlayerBuildProfiler::now());
+      const auto t_skin0 = PlayerBuildProfiler::now();
+      entry.skin = dao::world::read_skin_data(mesh);
+      profiler.skin_ms += PlayerBuildProfiler::ms(t_skin0, PlayerBuildProfiler::now());
+      try {
+        entry.skeleton = dao::world::parse_skeleton(hierarchy_bytes, mesh_name);
+        entry.skeleton_ok = !entry.skeleton.nodes.empty();
+      } catch (const std::exception&) {
+        entry.skeleton_ok = false;
+      }
+      cached_mesh = body_mesh_cache.emplace(mesh_name, std::move(entry)).first;
     }
-    const std::string mesh_entry = hierarchy.mesh_name.find('.') == std::string::npos
-                                       ? hierarchy.mesh_name + ".msh"
-                                       : hierarchy.mesh_name;
-    const auto mesh_resolution = manager.resolve(mesh_entry);
-    if (mesh_resolution.missing()) {
-      continue;
-    }
-    dao::world::Mesh mesh;
-    try {
-      mesh = dao::world::parse_msh(manager.read_resolution(mesh_resolution), hierarchy.mesh_name);
-    } catch (const std::exception&) {
-      continue;
-    }
-    auto model = dao::world::build_render_model(mesh, hierarchy);
+    const CachedPlayerMesh& source_mesh = cached_mesh->second;
+    dao::world::RenderModel model = source_mesh.model;
+    const auto t_morph0 = PlayerBuildProfiler::now();
     apply_head_morph_targets(manager, morph, model, morph_target_cache);
-    const auto skin = dao::world::read_skin_data(mesh);
+    profiler.morph_ms += PlayerBuildProfiler::ms(t_morph0, PlayerBuildProfiler::now());
     // All humanoid body parts share one 104-bone skeleton; keep it for the
     // animation palette and fall back to bind pose if a part disagrees.
     if (body.has_skeleton || !any) {
-      try {
-        const auto part_skeleton = dao::world::parse_skeleton(hierarchy_bytes, mesh_name);
-        if (!body.has_skeleton) {
-          body.skeleton = part_skeleton;
-          body.has_skeleton = !part_skeleton.nodes.empty();
-        } else if (part_skeleton.nodes.size() != body.skeleton.nodes.size()) {
-          body.has_skeleton = false;
-        } else {
-          for (std::size_t node = 0; node < part_skeleton.nodes.size(); ++node) {
-            if (part_skeleton.nodes[node].name != body.skeleton.nodes[node].name) {
-              body.has_skeleton = false;
-              break;
-            }
+      if (!source_mesh.skeleton_ok) {
+        body.has_skeleton = false;
+      } else if (!body.has_skeleton) {
+        body.skeleton = source_mesh.skeleton;
+        body.has_skeleton = true;
+      } else if (source_mesh.skeleton.nodes.size() != body.skeleton.nodes.size()) {
+        body.has_skeleton = false;
+      } else {
+        for (std::size_t node = 0; node < source_mesh.skeleton.nodes.size(); ++node) {
+          if (source_mesh.skeleton.nodes[node].name != body.skeleton.nodes[node].name) {
+            body.has_skeleton = false;
+            break;
           }
         }
-      } catch (const std::exception&) {
-        body.has_skeleton = false;
       }
     }
-    body.geometry.append(model, Mat4{}, &skin, &hierarchy);
+    const auto t_append0 = PlayerBuildProfiler::now();
+    body.geometry.append(model, Mat4{}, &source_mesh.skin, &source_mesh.hierarchy);
+    profiler.append_ms += PlayerBuildProfiler::ms(t_append0, PlayerBuildProfiler::now());
     any = true;
   }
   if (!any || body.geometry.batches.empty()) {
@@ -248,12 +431,31 @@ bool build_player_body(PlayerBody& body, const ResourceManager& manager,
     const std::string& name = entry_batch.first;
     auto& batch = entry_batch.second;
     const std::string material_name = batch.material.empty() ? name : batch.material;
-    static_cast<void>(
-        load_diffuse(manager, material_name, batch.texture, batch.alpha_test, batch.tint_class,
-                     batch.tint_mask));
+    const auto t_material0 = PlayerBuildProfiler::now();
+    // Materials are immutable and shared across every body rebuild; keep them
+    // in the viewer's persistent material cache so slider changes do not
+    // re-decode all DDS maps (the 57 ms hotspot) and GPU uploads stay cached by
+    // stable texture addresses.
+    auto& material_cache = material_resource_cache();
+    auto cached_material = material_cache.find(material_name);
+    if (cached_material == material_cache.end()) {
+      MaterialResources resources;
+      // Body DrawItems only sample diffuse + tint mask; normal/specular maps
+      // are not used by player actors. Do not pay for decoding them here (cold
+      // hair/outfit changes were 25-40 ms largely from those unused maps); the
+      // area loader replaces this entry with the full pack when it needs them.
+      static_cast<void>(load_diffuse(manager, material_name, resources.texture,
+                                     resources.alpha_test, resources.tint_class,
+                                     resources.tint_mask));
+      cached_material = material_cache.emplace(material_name, std::move(resources)).first;
+    }
+    const MaterialResources& material_res = cached_material->second;
+    batch.alpha_test = material_res.alpha_test;
+    batch.tint_class = material_res.tint_class;
+    profiler.material_ms += PlayerBuildProfiler::ms(t_material0, PlayerBuildProfiler::now());
     const bool face_material = is_face_material_name(batch.tint_class, material_name);
     const bool bake_face_palette =
-        face_material && shade.has_tint_mask_colours && batch.tint_mask.width > 0;
+        face_material && shade.has_tint_mask_colours && material_res.tint_mask.width > 0;
     const bool facial_hair = face_material && face_hair_active(shade);
     const float* source = nullptr;
     if (batch.tint_class == 1 && hair_ok) {
@@ -281,10 +483,24 @@ bool build_player_body(PlayerBody& body, const ResourceManager& manager,
     dao::render::Texture face_override;
     bool has_face_override = false;
     bool palette_applied = false;
+    std::shared_ptr<dao::render::Texture> shared_face_texture;
     if (face_material && (!shade.diffuse.empty() || bake_face_palette || facial_hair)) {
-      has_face_override = bake_morph_face_texture(
-          manager, batch.texture, batch.tint_mask.width > 0 ? &batch.tint_mask : nullptr, shade,
-          face_override, palette_applied);
+      const auto t_face0 = PlayerBuildProfiler::now();
+      const std::string face_key = morph_face_cache_key(material_name, shade);
+      shared_face_texture = lookup_cached_face_texture(face_key);
+      if (!shared_face_texture) {
+        has_face_override = bake_morph_face_texture(
+            manager, material_res.texture,
+            material_res.tint_mask.width > 0 ? &material_res.tint_mask : nullptr, shade,
+            face_override, palette_applied);
+        if (has_face_override) {
+          shared_face_texture = std::make_shared<dao::render::Texture>(std::move(face_override));
+          store_cached_face_texture(face_key, shared_face_texture);
+        }
+      } else {
+        has_face_override = true;
+      }
+      profiler.face_ms += PlayerBuildProfiler::ms(t_face0, PlayerBuildProfiler::now());
     }
     if (face_material) {
       if (std::getenv("DAO_MORPH_DEBUG") != nullptr) {
@@ -293,18 +509,20 @@ bool build_player_body(PlayerBody& body, const ResourceManager& manager,
                      material_name.c_str(), bake_face_palette ? 1 : 0, facial_hair ? 1 : 0,
                      shade.diffuse.c_str(), shade.age_diffuse.c_str(), shade.age_weight);
       }
-      apply_morph_face_normal_map(manager, material_name, shade, batch);
+      const auto t_fnm0 = PlayerBuildProfiler::now();
+      apply_morph_face_normal_map(manager, material_name, shade, batch, nullptr);
+      profiler.face_normal_ms += PlayerBuildProfiler::ms(t_fnm0, PlayerBuildProfiler::now());
     }
     dao::render::DrawItem item;
-    if (has_face_override) {
-      auto owned = std::make_unique<dao::render::Texture>(std::move(face_override));
-      item.texture = owned.get();
-      body.morph_textures.push_back(std::move(owned));
+    if (has_face_override && shared_face_texture) {
+      item.texture = shared_face_texture.get();
+      body.morph_textures.push_back(std::move(shared_face_texture));
     } else {
-      item.texture = batch.texture.width > 0 ? &batch.texture : nullptr;
+      item.texture = material_res.texture.width > 0 ? &material_res.texture : nullptr;
     }
-    item.tint_mask =
-        (!bake_face_palette && batch.tint_mask.width > 0) ? &batch.tint_mask : nullptr;
+    item.tint_mask = (!bake_face_palette && material_res.tint_mask.width > 0)
+                         ? &material_res.tint_mask
+                         : nullptr;
     item.lit = std::getenv("DAO_UNLIT") == nullptr && !batch.unlit;
     item.alpha_test = batch.alpha_test;
     body.material_names.push_back(material_name);
@@ -314,8 +532,8 @@ bool build_player_body(PlayerBody& body, const ResourceManager& manager,
     item.colour = batch.colour;
     body.items.push_back(item);
     dao::render::MeshData live_mesh;
-    live_mesh.indices = batch.indices;
-    live_mesh.vertices = batch.vertices;
+    live_mesh.indices = std::move(batch.indices);
+    live_mesh.vertices = std::move(batch.vertices);
     body.live.push_back(std::move(live_mesh));
   }
   body.active = true;
@@ -327,19 +545,25 @@ bool load_player_idle_clip(const ResourceManager& manager, PlayerBody& body) {
   if (body.idle_clip.has_value()) {
     return true;
   }
-  const auto resolution = manager.resolve("mh_m.p.ani");
-  if (resolution.missing()) {
-    return false;
+  // The idle clip is immutable and shared by every chargen rebuild; parse it
+  // once and copy rather than reading/parsing the .ani on each slider tick.
+  static std::optional<dao::world::Animation> cached_idle_clip;
+  if (!cached_idle_clip.has_value()) {
+    const auto resolution = manager.resolve("mh_m.p.ani");
+    if (resolution.missing()) {
+      return false;
+    }
+    try {
+      cached_idle_clip = dao::world::parse_ani(
+          dao::content::read_entry_payload(manager.root() / resolution.winner->container,
+                                           resolution.winner->name),
+          "mh_m.p.ani");
+    } catch (const std::exception&) {
+      return false;
+    }
   }
-  try {
-    body.idle_clip = dao::world::parse_ani(
-        dao::content::read_entry_payload(manager.root() / resolution.winner->container,
-                                         resolution.winner->name),
-        "mh_m.p.ani");
-    return true;
-  } catch (const std::exception&) {
-    return false;
-  }
+  body.idle_clip = *cached_idle_clip;
+  return true;
 }
 
 bool load_portrait_expression_clip(const ResourceManager& manager, bool female,

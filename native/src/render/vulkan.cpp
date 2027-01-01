@@ -141,6 +141,7 @@ class VulkanBackend final : public Backend {
     VkImageView view = VK_NULL_HANDLE;
     VkDescriptorSet set = VK_NULL_HANDLE;
     std::uint64_t revision = 0;
+    std::uint64_t instance_id = 0;
     std::int32_t width = 0;
     std::int32_t height = 0;
     bool mipmaps = true;
@@ -150,6 +151,7 @@ class VulkanBackend final : public Backend {
     Buffer indices;
     std::size_t vertex_count = 0;
     std::size_t index_count = 0;
+    std::uint64_t instance_id = 0;
   };
   struct TextureKey {
     const Texture* textures[5] = {nullptr, nullptr, nullptr, nullptr, nullptr};
@@ -906,6 +908,7 @@ bool VulkanBackend::upload_texture(const Texture& texture, TextureSlot& slot) {
     }
   }
   slot.revision = texture.revision;
+  slot.instance_id = texture.instance_id;
   slot.width = texture.width;
   slot.height = texture.height;
   slot.mipmaps = texture.mipmaps;
@@ -2010,7 +2013,25 @@ const VulkanBackend::MeshSlot& VulkanBackend::mesh_slot(const MeshData& mesh) {
   const bool dynamic = dynamic_meshes_.count(&mesh) != 0;
   const std::size_t vertex_bytes = mesh.vertices.size() * sizeof(Vertex);
   const std::size_t index_bytes = mesh.indices.size() * sizeof(std::uint32_t);
-  if (found != meshes_.end()) {
+  if (found != meshes_.end() && found->second.instance_id != mesh.instance_id) {
+    // A different MeshData object now lives at this address (rebuilds reuse
+    // heap blocks): the cached buffers belong to the old object. Dynamic
+    // buffers can be rewritten in place when they still fit.
+    if (dynamic && found->second.vertices.mapped != nullptr &&
+        found->second.indices.mapped != nullptr &&
+        found->second.vertices.size >= vertex_bytes &&
+        found->second.indices.size >= index_bytes) {
+      write_buffer(found->second.vertices, mesh.vertices.data(), vertex_bytes);
+      write_buffer(found->second.indices, mesh.indices.data(), index_bytes);
+      found->second.vertex_count = mesh.vertices.size();
+      found->second.index_count = mesh.indices.size();
+      found->second.instance_id = mesh.instance_id;
+      return found->second;
+    }
+    destroy_buffer(found->second.vertices);
+    destroy_buffer(found->second.indices);
+    meshes_.erase(found);
+  } else if (found != meshes_.end()) {
     if (dynamic && found->second.vertices.mapped != nullptr &&
         found->second.indices.mapped != nullptr &&
         found->second.vertices.size >= vertex_bytes &&
@@ -2023,6 +2044,7 @@ const VulkanBackend::MeshSlot& VulkanBackend::mesh_slot(const MeshData& mesh) {
       write_buffer(found->second.indices, mesh.indices.data(), index_bytes);
       found->second.vertex_count = mesh.vertices.size();
       found->second.index_count = mesh.indices.size();
+      found->second.instance_id = mesh.instance_id;
       return found->second;
     }
     if (!dynamic && found->second.vertex_count == mesh.vertices.size() &&
@@ -2036,6 +2058,7 @@ const VulkanBackend::MeshSlot& VulkanBackend::mesh_slot(const MeshData& mesh) {
   MeshSlot slot;
   slot.vertex_count = mesh.vertices.size();
   slot.index_count = mesh.indices.size();
+  slot.instance_id = mesh.instance_id;
   if (dynamic) {
     // Per-frame HUD meshes are tiny; skip the staging round trip. Round the
     // capacity up so slightly longer text next frame reuses the same buffers.
@@ -2067,8 +2090,8 @@ VkImageView VulkanBackend::ensure_image(const Texture* texture) {
   if (found != image_slots_.end()) {
     TextureSlot& slot = found->second;
     if (slot.view != VK_NULL_HANDLE && slot.revision == texture->revision &&
-        slot.width == texture->width && slot.height == texture->height &&
-        slot.mipmaps == texture->mipmaps) {
+        slot.instance_id == texture->instance_id && slot.width == texture->width &&
+        slot.height == texture->height && slot.mipmaps == texture->mipmaps) {
       return slot.view;
     }
     // Mutable texture (menu overlay) edited in place: upload_texture reuses
