@@ -1179,6 +1179,17 @@ Xvfb on human female with extreme mouth sliders and `HF_CPS_P01.mop` weights
 Facts in `docs/reverse-engineering/phase-173-female-morph-targets.md`, summary
 in `docs/native/phase-173-female-morph-targets.md`.
 
+## Phase 174 — Chargen body skin tone follows the head
+
+Phase 172 stopped filling `Batch::tint_mask` for `PlayerBody` (textures moved to
+shared `MaterialResources`) but the skin-tone condition still tested
+`batch.tint_mask.width > 0`, so exposed body skin stayed at the preset colour
+while the face palette recoloured. Switched the condition to
+`material_res.tint_mask`, matching the in-game actor path. Verified live on an
+elf male warrior (face, neck and upper arms all darken together); ctest 56/56,
+pytest 529/20 skipped. Details in
+`docs/native/phase-174-chargen-body-skin-tint.md`.
+
 ## Next Move
 
 1. Real combat follow-up (phases 94/95 targeting, hover glow, 1-point contact,

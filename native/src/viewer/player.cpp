@@ -465,7 +465,8 @@ bool build_player_body(PlayerBody& body, const ResourceManager& manager,
       auto lowered_name = material_name;
       std::transform(lowered_name.begin(), lowered_name.end(), lowered_name.begin(),
                      [](unsigned char character) { return static_cast<char>(std::tolower(character)); });
-      if (batch.tint_mask.width > 0 || lowered_name.find("_nud") != std::string::npos ||
+      if (material_res.tint_mask.width > 0 ||
+          lowered_name.find("_nud") != std::string::npos ||
           lowered_name.find("_hed") != std::string::npos ||
           lowered_name.find("_hnd") != std::string::npos) {
         source = skin_colour;
