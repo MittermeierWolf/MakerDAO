@@ -75,6 +75,42 @@ void test_skin_hero_morph_spec_parses() {
              .ok);
 }
 
+void test_eye_hero_morph_spec_parses() {
+  const auto parsed = parse(
+      {"--area", "test", "--player", "p.utc", "--hero-morph",
+       "-|-|-|-|-2|-2|-|-|-|-|-|-|-|-|-|-|-|-|UHM_CHM_12a_0|ULM_CHM_12a_0|0.8|"
+       "-0.6|0.0|0.5|t3_eye_grn"});
+  CHECK(parsed.ok);
+  const auto& morph = parsed.options.hero_morph;
+  CHECK(morph.override_eye_shape && morph.eye_shape_face == "UHM_CHM_12a_0");
+  CHECK(morph.eye_shape_lashes == "ULM_CHM_12a_0");
+  CHECK(morph.eye_shape_weight > 0.79F && morph.eye_shape_weight < 0.81F);
+  CHECK(morph.override_eye_spacing && morph.eye_spacing_weight < -0.59F &&
+        morph.eye_spacing_weight > -0.61F);
+  CHECK(morph.override_eye_height && morph.eye_height_weight == 0.0F);
+  CHECK(morph.override_eye_size && morph.eye_size_weight > 0.49F &&
+        morph.eye_size_weight < 0.51F);
+  CHECK(morph.override_eye_colour && morph.eye_tint == "t3_eye_grn");
+  const auto none = parse({"--area", "test", "--player", "p.utc",
+                           "--hero-morph",
+                           "-|-|-|-|-2|-2|-|-|-|-|-|-|-|-|-|-|-|-|none|none|0|-|-|-|-"});
+  CHECK(none.ok && none.options.hero_morph.override_eye_shape &&
+        none.options.hero_morph.eye_shape_face.empty());
+  const auto combined = parse(
+      {"--area", "test", "--player", "p.utc", "--hero-morph",
+       "-|-|-|-|-2|-2|uh_hed_fema_0d|t1_skn_001|-|0.5|-|0.5|-|0.5|-|-|-|-|"
+       "UHM_CHM_12a_0|ULM_CHM_12a_0|0.8|0.6|0.0|-0.4|t3_eye_blu"});
+  CHECK(combined.ok);
+  CHECK(combined.options.hero_morph.override_skin_complexion &&
+        combined.options.hero_morph.skin_diffuse == "uh_hed_fema_0d");
+  CHECK(combined.options.hero_morph.override_skin_tone &&
+        combined.options.hero_morph.skin_tone_tint == "t1_skn_001");
+  CHECK(combined.options.hero_morph.override_eye_spacing &&
+        combined.options.hero_morph.eye_spacing_weight > 0.59F);
+  CHECK(combined.options.hero_morph.override_eye_colour &&
+        combined.options.hero_morph.eye_tint == "t3_eye_blu");
+}
+
 void test_hero_morph_spec_removes_beard_and_rejects_out_of_range() {
   const auto parsed = parse({"--area", "test", "--player", "p.utc",
                              "--hero-morph", "-|none|-|-|-1|0"});
@@ -97,6 +133,7 @@ int main() {
     test_default_hero_morph_spec_is_accepted();
     test_explicit_hero_morph_spec_parses();
     test_skin_hero_morph_spec_parses();
+    test_eye_hero_morph_spec_parses();
     test_hero_morph_spec_removes_beard_and_rejects_out_of_range();
   });
 }

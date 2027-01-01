@@ -20,7 +20,7 @@ bool parse_hero_morph_spec(std::string_view spec_view, HeadMorphOverrides& hero_
     }
     start = bar + 1;
   }
-  bool ok = parts.size() == 6 || parts.size() == 18;
+  bool ok = parts.size() == 6 || parts.size() == 18 || parts.size() == 25;
   auto parse_int = [&](const std::string& token, int fallback) -> int {
     if (token == "-" || token == "-2" || token.empty()) {
       return -2;
@@ -80,7 +80,7 @@ bool parse_hero_morph_spec(std::string_view spec_view, HeadMorphOverrides& hero_
       hero_morph.stubble < -2 || hero_morph.stubble > 15) {
     return false;
   }
-  if (parts.size() == 18) {
+  if (parts.size() >= 18) {
     if (parts[6] != "-" && !parts[6].empty()) {
       hero_morph.override_skin_complexion = true;
       hero_morph.skin_diffuse = parts[6];
@@ -111,6 +111,41 @@ bool parse_hero_morph_spec(std::string_view spec_view, HeadMorphOverrides& hero_
     }
     parse_colour(parts[16], hero_morph.override_tattoo_colour, hero_morph.tattoo_palette);
     parse_float(parts[17], hero_morph.override_tattoo_intensity, hero_morph.tattoo_intensity);
+  }
+  if (parts.size() == 25) {
+    auto parse_eye_name = [&](const std::string& token, std::string& dst) {
+      if (token == "-" || token.empty()) {
+        return;
+      }
+      hero_morph.override_eye_shape = true;
+      dst = token == "none" ? std::string() : token;
+    };
+    parse_eye_name(parts[18], hero_morph.eye_shape_face);
+    parse_eye_name(parts[19], hero_morph.eye_shape_lashes);
+    auto parse_weight = [&](const std::string& token, bool& flag, float& dst) {
+      if (token == "-" || token.empty()) {
+        return;
+      }
+      try {
+        const float value = std::stof(token);
+        if (!(value >= -4.0F && value <= 4.0F)) {
+          ok = false;
+          return;
+        }
+        flag = true;
+        dst = value;
+      } catch (const std::exception&) {
+        ok = false;
+      }
+    };
+    parse_weight(parts[20], hero_morph.override_eye_shape, hero_morph.eye_shape_weight);
+    parse_weight(parts[21], hero_morph.override_eye_spacing, hero_morph.eye_spacing_weight);
+    parse_weight(parts[22], hero_morph.override_eye_height, hero_morph.eye_height_weight);
+    parse_weight(parts[23], hero_morph.override_eye_size, hero_morph.eye_size_weight);
+    if (parts[24] != "-" && !parts[24].empty()) {
+      hero_morph.override_eye_colour = true;
+      hero_morph.eye_tint = parts[24] == "none" ? std::string() : parts[24];
+    }
   }
   return ok;
 }
@@ -402,8 +437,8 @@ OptionParseResult parse_viewer_options(int argc, char** argv) {
       hero_sound_set = argv[++index];
     } else if (argument == "--hero-morph" && index + 1 < argc) {
       if (!parse_hero_morph_spec(argv[++index], hero_morph)) {
-        std::cerr << "dao-area-view: --hero-morph expects 6 or 18 pipe-separated fields "
-                     "(hair|beard|hairtint|browtint|eyebrows|stubble[|skin...])\n";
+        std::cerr << "dao-area-view: --hero-morph expects 6, 18 or 25 pipe-separated fields "
+                     "(hair|beard|hairtint|browtint|eyebrows|stubble[|skin...][|eyes...])\n";
         result.ok = false;
         result.status = 2;
         return result;

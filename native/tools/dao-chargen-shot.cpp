@@ -180,9 +180,11 @@ int main(int argc, char** argv) {
     const auto& portrait_settings = menu.portrait_settings();
     const auto hair_sliders = menu.appearance_hair_sliders();
     const auto skin_settings = menu.appearance_skin_settings();
+    const auto eyes_settings = menu.appearance_eyes_settings();
     const auto& chargen_data = menu.data();
     const auto morph_overrides = dao::tools::chargen_morph_overrides(
-        chargen_data, race, gender, menu.selected_background(), hair_sliders, skin_settings);
+        chargen_data, race, gender, menu.selected_background(), hair_sliders, skin_settings,
+        eyes_settings);
     char portrait_key_buffer[256];
     std::snprintf(portrait_key_buffer, sizeof(portrait_key_buffer),
                   "%d:%d:%s:%.4f:%.4f:%.4f:%.4f:%.4f:%d:%.4f", race, gender, preset.c_str(),
@@ -333,6 +335,21 @@ int main(int argc, char** argv) {
     std::printf("skin sliders: complexion=%d tone=%d tattoo=%d tattoo_color=%d tattoo_intensity=%.2f\n",
                 sk.complexion, sk.tone, sk.tattoo, sk.tattoo_color,
                 static_cast<double>(sk.tattoo_intensity));
+  }
+  // Eyes group: show the five rows and exercise shape/position/size/colour.
+  menu.click(471, 86 + 3 * 34 + 16);  // Eyes group
+  shot("appearance_eyes_group");
+  menu.click(710 + 170, 86 + 0 * 34 + 15);  // Eye Shape -> last shape (4)
+  menu.click(710, 86 + 1 * 34 + 15);        // Eye Spacing -> minimum (-1.0)
+  menu.click(710 + 170, 86 + 2 * 34 + 15);  // Eye Height -> maximum (+1.0)
+  menu.click(710 + 170, 86 + 3 * 34 + 15);  // Eye Size -> maximum (+1.0)
+  menu.click(710 + 170, 86 + 4 * 34 + 15);  // Eye Color -> last palette entry
+  shot("appearance_eyes_changed");
+  {
+    const auto ey = menu.appearance_eyes_settings();
+    std::printf("eye sliders: shape=%d spacing=%.2f height=%.2f size=%.2f color=%d\n",
+                ey.shape, static_cast<double>(ey.spacing), static_cast<double>(ey.height),
+                static_cast<double>(ey.size), ey.color);
   }
   // Portrait group: show slider rows and exercise a camera/backdrop change.
   menu.click(471, 86 + 8 * 34 + 16);  // Portrait group

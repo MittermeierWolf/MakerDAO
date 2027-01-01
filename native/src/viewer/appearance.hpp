@@ -4,6 +4,8 @@
 #include "viewer/common.hpp"
 #include "viewer/scene.hpp"
 #include "viewer/material.hpp"
+#include "dao/world/model.hpp"
+#include <unordered_map>
 
 namespace dao::viewer {
 struct Batch;
@@ -19,6 +21,14 @@ struct Batch;
 /// and hair, and the FaceM1 material overrides (diffuse / age maps + weights).
 struct HeadMorph {
   std::vector<std::string> meshes;
+  /// ``HeadPreset::weights`` / field 23018: morph-target model names and
+  /// signed weights; the engine adds ``weight * (target - base)`` vertex
+  /// deltas per matching material when building the head mesh.
+  struct ModelWeight {
+    std::string mesh;
+    float weight = 0.0F;
+  };
+  std::vector<ModelWeight> morph_weights;
   std::string skin_tint;
   std::string eye_tint;
   std::string hair_tint;
@@ -85,6 +95,20 @@ struct HeadMorphOverrides {
   std::string tattoo_palette;
   bool override_tattoo_intensity = false;
   float tattoo_intensity = 1.0F;
+
+  // Eyes-group shape sliders (morph target weights) and eye colour.
+  bool override_eye_shape = false;
+  std::string eye_shape_face;
+  std::string eye_shape_lashes;
+  float eye_shape_weight = 0.0F;
+  bool override_eye_spacing = false;
+  float eye_spacing_weight = 0.0F;
+  bool override_eye_height = false;
+  float eye_height_weight = 0.0F;
+  bool override_eye_size = false;
+  float eye_size_weight = 0.0F;
+  bool override_eye_colour = false;
+  std::string eye_tint;
 };
 
 [[nodiscard]] std::string trim_nul(std::string text);
@@ -100,6 +124,12 @@ void apply_head_morph_overrides(const ResourceManager& manager,
 /// 16950 MORP V0.1, or a preset MOP document).
 [[nodiscard]] HeadMorph read_head_morph_blob(std::span<const std::byte> bytes,
                                              std::string_view source = "morph-blob");
+/// Apply the preset's morph-target model weights to the render vertices of
+/// ``model`` (material-matched target meshes, duplicate-seam alignment and
+/// per-vertex position deltas as in the engine's ApplyMorph).
+void apply_head_morph_targets(const ResourceManager& manager, const HeadMorph& morph,
+                              dao::world::RenderModel& model,
+                              std::unordered_map<std::string, dao::world::RenderModel>& target_cache);
 
 /// Tint palette in a ``.tnt``; hair/eyes use ``14000``, skin carries its tone in
 /// ``14006``.

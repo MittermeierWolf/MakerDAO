@@ -242,6 +242,7 @@ ChargenData make_data() {
   data.brow_stubble_colors = {"t1_stb_wht", "t1_stb_bln", "t1_stb_dbl"};
   data.skin_colors = {"t1_skn_001", "t1_skn_002"};
   data.skin_complexions = {"uh_hed_fema_0d", "uh_hed_masa_0d"};
+  data.eye_colors = {"t3_eye_brn", "t3_eye_grn", "t3_eye_blu"};
   data.blush_makeup_colors = {"", "t1_mub_br1", "t1_mub_br2", "t1_mub_ro1"};
   data.eye_makeup_colors = {"", "t1_mue_bl1", "t1_mue_bl2"};
   data.lip_makeup_colors = {"", "t1_mul_pi1", "t1_mul_pi2"};
@@ -847,6 +848,40 @@ void test_appearance_skin_sliders() {
   CHECK(female.tattoo_intensity == 1.0F);
 }
 
+void test_appearance_eyes_sliders() {
+  ChargenMenu menu;
+  menu.set_data(make_data());
+  menu.reset();
+  click_race_icon(menu, 2, 0);  // human male noble warrior
+  click_next(menu);
+  CHECK(menu.screen() == ChargenScreen::Appearance);
+  menu.click(471.0, 86.0 + 3.0 * 34.0 + 16.0);
+  CHECK(menu.selected_appearance_group() == 3);
+  const auto defaults = menu.appearance_eyes_settings();
+  CHECK(defaults.shape == -2 && defaults.color == -2);
+  CHECK(defaults.spacing == -2.0F && defaults.height == -2.0F && defaults.size == -2.0F);
+  const double track_x = 710.0;
+  const double track_w = 170.0;
+  const auto row_y = [](int row) { return 86.0 + row * 34.0 + 15.0; };
+  menu.click(track_x + track_w, row_y(0));  // Eye Shape -> 4
+  menu.click(track_x, row_y(1));            // Eye Spacing -> -1.00
+  menu.click(track_x + 0.5 * track_w, row_y(2));  // Eye Height -> 0.00
+  menu.click(track_x + track_w, row_y(3));  // Eye Size -> +1.00
+  menu.click(track_x + track_w, row_y(4));  // Eye Color -> last (2)
+  const auto eyes = menu.appearance_eyes_settings();
+  CHECK(eyes.shape == 4);
+  CHECK(eyes.spacing == -1.0F);
+  CHECK(eyes.height > -0.01F && eyes.height < 0.01F);
+  CHECK(eyes.size == 1.0F);
+  CHECK(eyes.color == 2);
+  // Preset cycling clears the Eyes overrides.
+  menu.click(471.0, 86.0 + 0.0 * 34.0 + 16.0);
+  menu.key_right();
+  const auto cleared = menu.appearance_eyes_settings();
+  CHECK(cleared.shape == -2 && cleared.color == -2);
+  CHECK(cleared.spacing == -2.0F && cleared.height == -2.0F && cleared.size == -2.0F);
+}
+
 void test_mage_uses_spells() {
   ChargenMenu menu;
   menu.set_data(make_data());
@@ -891,5 +926,6 @@ int main() {
                          {"appearance-portrait-sliders", test_appearance_portrait_sliders},
                          {"appearance-hair-sliders", test_appearance_hair_sliders},
                          {"appearance-skin-sliders", test_appearance_skin_sliders},
+                         {"appearance-eyes-sliders", test_appearance_eyes_sliders},
                          {"mage-spells", test_mage_uses_spells}});
 }

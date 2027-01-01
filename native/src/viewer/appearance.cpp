@@ -1,5 +1,6 @@
 // appearance viewer module implementation.
 #include "viewer/appearance.hpp"
+#include <limits>
 #include "viewer/common.hpp"
 
 namespace dao::viewer {
@@ -52,6 +53,29 @@ void parse_head_morph_document(const dao::gff4::GFF4File& document,
       const auto text = trim_nul(value.text);
       if (!text.empty()) {
         morph.meshes.push_back(text);
+      }
+    }
+  }
+  if (const auto* weights = document.top_level->get(23018); weights != nullptr) {
+    for (const auto& value : weights->value.list) {
+      if (value.kind != dao::gff4::ValueKind::struct_value || !value.structure) {
+        continue;
+      }
+      const auto* name_field = value.structure->get(23016);
+      const auto* weight_field = value.structure->get(23017);
+      if (name_field == nullptr || weight_field == nullptr ||
+          name_field->value.kind != dao::gff4::ValueKind::text) {
+        continue;
+      }
+      HeadMorph::ModelWeight entry;
+      entry.mesh = trim_nul(name_field->value.text);
+      if (weight_field->value.kind == dao::gff4::ValueKind::number) {
+        entry.weight = static_cast<float>(weight_field->value.number);
+      } else if (weight_field->value.kind == dao::gff4::ValueKind::integer) {
+        entry.weight = static_cast<float>(weight_field->value.integer);
+      }
+      if (!entry.mesh.empty()) {
+        morph.morph_weights.push_back(std::move(entry));
       }
     }
   }
@@ -457,6 +481,162 @@ void parse_head_morph_document(const dao::gff4::GFF4File& document,
   return morph;
 }
 
+namespace {
+
+std::string lowered_material(std::string text) {
+  for (char& character : text) {
+    character = static_cast<char>(std::tolower(static_cast<unsigned char>(character)));
+  }
+  return text;
+}
+
+std::vector<unsigned char> duplicate_flags(const std::vector<dao::world::RenderVertex>& vertices,
+                                           std::size_t& unique_count) {
+  std::vector<unsigned char> flags(vertices.size(), 0);
+  float previous[3] = {std::numeric_limits<float>::quiet_NaN(),
+                       std::numeric_limits<float>::quiet_NaN(),
+                       std::numeric_limits<float>::quiet_NaN()};
+  unique_count = 0;
+  for (std::size_t index = 0; index < vertices.size(); ++index) {
+    const float position[3] = {vertices[index].px, vertices[index].py, vertices[index].pz};
+    bool duplicate = true;
+    for (int axis = 0; axis < 3; ++axis) {
+      duplicate = duplicate && previous[axis] == position[axis];
+      previous[axis] = position[axis];
+    }
+    flags[index] = duplicate ? 1 : 0;
+    if (!duplicate) {
+      ++unique_count;
+    }
+  }
+  return flags;
+}
+
+}  // namespace
+
+void apply_head_morph_targets(const ResourceManager& manager, const HeadMorph& morph,
+                              dao::world::RenderModel& model,
+                              std::unordered_map<std::string, dao::world::RenderModel>& target_cache) {
+  if (morph.morph_weights.empty() || model.submeshes.empty()) {
+    return;
+  }
+  for (auto& submesh : model.submeshes) {
+    if (submesh.vertices.empty()) {
+      continue;
+    }
+    const std::string base_material = lowered_material(submesh.material);
+    if (base_material.empty()) {
+      continue;
+    }
+    std::size_t base_unique = 0;
+    const auto base_flags = duplicate_flags(submesh.vertices, base_unique);
+    std::vector<std::array<float, 3>> deltas(submesh.vertices.size(),
+                                            std::array<float, 3>{0.0F, 0.0F, 0.0F});
+    bool any_delta = false;
+    std::size_t targets_applied = 0;
+    float max_abs_delta = 0.0F;
+    for (const auto& weight_entry : morph.morph_weights) {
+      if (weight_entry.weight == 0.0F) {
+        continue;
+      }
+      const std::string key = lowered_material(weight_entry.mesh);
+      auto cached = target_cache.find(key);
+      if (cached == target_cache.end()) {
+        dao::world::RenderModel target;
+        const std::string entry = weight_entry.mesh.find('.') == std::string::npos
+                                      ? weight_entry.mesh + ".mmh"
+                                      : weight_entry.mesh;
+        const auto hierarchy_resolution = manager.resolve(entry);
+        if (!hierarchy_resolution.missing()) {
+          const auto hierarchy_bytes = manager.read_resolution(hierarchy_resolution);
+          try {
+            const auto hierarchy = dao::world::parse_mmh(hierarchy_bytes, entry);
+            const std::string mesh_entry = hierarchy.mesh_name.find('.') == std::string::npos
+                                               ? hierarchy.mesh_name + ".msh"
+                                               : hierarchy.mesh_name;
+            const auto mesh_resolution = manager.resolve(mesh_entry);
+            if (!mesh_resolution.missing()) {
+              const auto mesh = dao::world::parse_msh(manager.read_resolution(mesh_resolution),
+                                                      hierarchy.mesh_name);
+              target = dao::world::build_render_model(mesh, hierarchy);
+            }
+          } catch (const std::exception&) {
+            target = dao::world::RenderModel{};
+          }
+        }
+        cached = target_cache.emplace(key, std::move(target)).first;
+      }
+      if (cached->second.submeshes.empty()) {
+        continue;
+      }
+      const dao::world::RenderSubmesh* target_submesh = nullptr;
+      for (const auto& candidate : cached->second.submeshes) {
+        if (lowered_material(candidate.material) == base_material) {
+          target_submesh = &candidate;
+          break;
+        }
+      }
+      if (target_submesh == nullptr || target_submesh->vertices.empty()) {
+        continue;
+      }
+      std::size_t target_unique = 0;
+      const auto target_flags = duplicate_flags(target_submesh->vertices, target_unique);
+      if (target_unique != base_unique) {
+        continue;
+      }
+      const int base_count = static_cast<int>(submesh.vertices.size());
+      const int target_count = static_cast<int>(target_submesh->vertices.size());
+      int base_index = 0;
+      int target_index = 0;
+      while (base_index < base_count && target_index >= 0 && target_index < target_count) {
+        if (target_flags[static_cast<std::size_t>(target_index)] != 0 &&
+            base_flags[static_cast<std::size_t>(base_index)] == 0) {
+          ++target_index;
+          continue;
+        }
+        if (base_flags[static_cast<std::size_t>(base_index)] != 0 &&
+            target_flags[static_cast<std::size_t>(target_index)] == 0) {
+          --target_index;
+        }
+        if (target_index < 0 || target_index >= target_count) {
+          break;
+        }
+        const auto& base_vertex = submesh.vertices[static_cast<std::size_t>(base_index)];
+        const auto& target_vertex =
+            target_submesh->vertices[static_cast<std::size_t>(target_index)];
+        const float base_position[3] = {base_vertex.px, base_vertex.py, base_vertex.pz};
+        const float target_position[3] = {target_vertex.px, target_vertex.py, target_vertex.pz};
+        for (int axis = 0; axis < 3; ++axis) {
+          const float delta = target_position[axis] - base_position[axis];
+          if (delta != 0.0F) {
+            any_delta = true;
+          }
+          const float scaled = delta * weight_entry.weight;
+          max_abs_delta = std::max(max_abs_delta, std::fabs(scaled));
+          deltas[static_cast<std::size_t>(base_index)][static_cast<std::size_t>(axis)] += scaled;
+        }
+        ++base_index;
+        ++target_index;
+      }
+      ++targets_applied;
+    }
+    if (std::getenv("DAO_MORPH_DEBUG") != nullptr && (targets_applied > 0 || any_delta)) {
+      std::fprintf(stderr,
+                   "morph targets: model=%s material=%s vertices=%zu weights=%zu applied=%zu "
+                   "max_delta=%.5f\n",
+                   model.name.c_str(), submesh.material.c_str(), submesh.vertices.size(),
+                   morph.morph_weights.size(), targets_applied, max_abs_delta);
+    }
+    if (any_delta) {
+      for (std::size_t index = 0; index < submesh.vertices.size(); ++index) {
+        submesh.vertices[index].px += deltas[index][0];
+        submesh.vertices[index].py += deltas[index][1];
+        submesh.vertices[index].pz += deltas[index][2];
+      }
+    }
+  }
+}
+
 /// Tint palette in a ``.tnt``; hair/eyes use ``14000``, skin carries its tone in
 /// ``14006``.
 [[nodiscard]] bool read_tint(const ResourceManager& manager, std::string_view id,
@@ -537,6 +717,116 @@ void parse_head_morph_document(const dao::gff4::GFF4File& document,
   }
   return HeadMorph{};
 }
+
+namespace {
+
+std::string morph_name_key(std::string name) {
+  std::transform(name.begin(), name.end(), name.begin(),
+                 [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+  return name;
+}
+
+float take_model_weight(HeadMorph& morph, const std::string& name) {
+  const std::string key = morph_name_key(name);
+  float removed = 0.0F;
+  for (auto& entry : morph.morph_weights) {
+    if (morph_name_key(entry.mesh) == key) {
+      removed += entry.weight;
+      entry.weight = 0.0F;
+    }
+  }
+  return removed;
+}
+
+void add_model_weight(HeadMorph& morph, const std::string& name, float delta) {
+  if (std::fabs(delta) <= 1.0e-7F) {
+    return;
+  }
+  const std::string key = morph_name_key(name);
+  for (auto& entry : morph.morph_weights) {
+    if (morph_name_key(entry.mesh) == key) {
+      entry.weight += delta;
+      return;
+    }
+  }
+  morph.morph_weights.push_back(HeadMorph::ModelWeight{name, delta});
+}
+
+void prune_zero_weights(HeadMorph& morph) {
+  morph.morph_weights.erase(
+      std::remove_if(morph.morph_weights.begin(), morph.morph_weights.end(),
+                     [](const HeadMorph::ModelWeight& entry) {
+                       return std::fabs(entry.weight) <= 1.0e-6F;
+                     }),
+      morph.morph_weights.end());
+}
+
+void apply_eye_pair_slider(HeadMorph& morph,
+                           const std::array<const char*, 3>& negative_names,
+                           const std::array<const char*, 3>& positive_names, float weight) {
+  static constexpr std::array<const char*, 3> kBases = {"UH_UHM_BASa_0", "UH_UEM_BASa_0",
+                                                        "UH_ULM_BASa_0"};
+  for (std::size_t mesh = 0; mesh < 3; ++mesh) {
+    const float old = take_model_weight(morph, negative_names[mesh]) +
+                      take_model_weight(morph, positive_names[mesh]);
+    add_model_weight(morph, kBases[mesh], old);
+    if (weight > 0.0F) {
+      add_model_weight(morph, positive_names[mesh], weight);
+      add_model_weight(morph, kBases[mesh], -weight);
+    } else if (weight < 0.0F) {
+      add_model_weight(morph, negative_names[mesh], -weight);
+      add_model_weight(morph, kBases[mesh], weight);
+    }
+  }
+}
+
+void apply_eye_shape_override(HeadMorph& morph, const std::string& selected_face,
+                              const std::string& selected_lashes, float selected_weight) {
+  static constexpr const char* kEyeShapes[6][4][2] = {
+      {{"UHM_CHM_09a_0", "ULM_CHM_09a_0"},
+       {"UHM_CHM_10a_0", "ULM_CHM_10a_0"},
+       {"UHM_CHM_11a_0", "ULM_CHM_11a_0"},
+       {"UHM_CHM_12a_0", "ULM_CHM_12a_0"}},
+      {{"UHM_CHF_07a_0", "ULM_CHF_07a_0"},
+       {"UHM_CHF_08a_0", "ULM_CHF_08a_0"},
+       {"UHM_CHF_09a_0", "ULM_CHF_09a_0"},
+       {"UHM_CHF_10a_0", "ULM_CHF_10a_0"}},
+      {{"UHM_CDM_02a_0", "ULM_CDM_02a_0"},
+       {"UHM_CDM_03a_0", "ULM_CDM_03a_0"},
+       {"UHM_CDM_04a_0", "ULM_CDM_04a_0"},
+       {"UHM_CDM_05a_0", "ULM_CDM_05a_0"}},
+      {{"UHM_CDF_02a_0", "ULM_CDF_02a_0"},
+       {"UHM_CDF_03a_0", "ULM_CDF_03a_0"},
+       {"UHM_CDF_04a_0", "ULM_CDF_04a_0"},
+       {"UHM_CDF_05a_0", "ULM_CDF_05a_0"}},
+      {{"UHM_CEM_03a_0", "ULM_CEM_03a_0"},
+       {"UHM_CEM_04a_0", "ULM_CEM_04a_0"},
+       {"UHM_CEM_05a_0", "ULM_CEM_05a_0"},
+       {"UHM_CEM_06a_0", "ULM_CEM_06a_0"}},
+      {{"UHM_CEF_02a_0", "ULM_CEF_02a_0"},
+       {"UHM_CEF_03a_0", "ULM_CEF_03a_0"},
+       {"UHM_CEF_04a_0", "ULM_CEF_04a_0"},
+       {"UHM_CEF_05a_0", "ULM_CEF_05a_0"}},
+  };
+  for (const auto& race_row : kEyeShapes) {
+    for (const auto& pair : race_row) {
+      const float face_old = take_model_weight(morph, pair[0]);
+      const float lash_old = take_model_weight(morph, pair[1]);
+      add_model_weight(morph, "UH_UHM_BASa_0", face_old);
+      add_model_weight(morph, "UH_ULM_BASa_0", lash_old);
+    }
+  }
+  if (!selected_face.empty() && selected_weight != 0.0F) {
+    add_model_weight(morph, selected_face, selected_weight);
+    add_model_weight(morph, "UH_UHM_BASa_0", -selected_weight);
+  }
+  if (!selected_lashes.empty() && selected_weight != 0.0F) {
+    add_model_weight(morph, selected_lashes, selected_weight);
+    add_model_weight(morph, "UH_ULM_BASa_0", -selected_weight);
+  }
+}
+
+}  // namespace
 
 void apply_head_morph_overrides(const ResourceManager& manager,
                                 const HeadMorphOverrides& overrides, HeadMorph& morph) {
@@ -687,6 +977,29 @@ void apply_head_morph_overrides(const ResourceManager& manager,
       morph.has_tattoo = true;
     }
   }
+  if (overrides.override_eye_colour && !overrides.eye_tint.empty()) {
+    morph.eye_tint = overrides.eye_tint;
+  }
+  if (overrides.override_eye_shape) {
+    apply_eye_shape_override(morph, overrides.eye_shape_face, overrides.eye_shape_lashes,
+                             overrides.eye_shape_weight);
+  }
+  if (overrides.override_eye_spacing) {
+    apply_eye_pair_slider(morph, {"UHM_EYE_03a_0", "UEM_EYE_03a_0", "ULM_EYE_03a_0"},
+                          {"UHM_EYE_08a_0", "UEM_EYE_08a_0", "ULM_EYE_08a_0"},
+                          overrides.eye_spacing_weight);
+  }
+  if (overrides.override_eye_height) {
+    apply_eye_pair_slider(morph, {"UHM_EYE_19a_0", "UEM_EYE_19a_0", "ULM_EYE_19a_0"},
+                          {"UHM_EYE_20a_0", "UEM_EYE_20a_0", "ULM_EYE_20a_0"},
+                          overrides.eye_height_weight);
+  }
+  if (overrides.override_eye_size) {
+    apply_eye_pair_slider(morph, {"UHM_EYE_09a_0", "UEM_EYE_09a_0", "ULM_EYE_09a_0"},
+                          {"UHM_EYE_06a_0", "UEM_EYE_06a_0", "ULM_EYE_06a_0"},
+                          overrides.eye_size_weight);
+  }
+  prune_zero_weights(morph);
 }
 
 [[nodiscard]] FaceShadeInputs face_shade_from_morph(const HeadMorph& morph) {

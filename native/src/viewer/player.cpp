@@ -1,5 +1,6 @@
 // player viewer module implementation.
 #include "viewer/player.hpp"
+#include <unordered_map>
 #include "viewer/common.hpp"
 
 namespace dao::viewer {
@@ -151,6 +152,7 @@ bool build_player_body(PlayerBody& body, const ResourceManager& manager,
   }
   body.geometry.begin_actor();
   bool any = false;
+  std::unordered_map<std::string, dao::world::RenderModel> morph_target_cache;
   for (const auto& mesh_name : meshes) {
     const auto hierarchy_resolution = manager.resolve(mesh_name);
     if (hierarchy_resolution.missing()) {
@@ -177,6 +179,7 @@ bool build_player_body(PlayerBody& body, const ResourceManager& manager,
       continue;
     }
     auto model = dao::world::build_render_model(mesh, hierarchy);
+    apply_head_morph_targets(manager, morph, model, morph_target_cache);
     const auto skin = dao::world::read_skin_data(mesh);
     // All humanoid body parts share one 104-bone skeleton; keep it for the
     // animation palette and fall back to bind pose if a part disagrees.

@@ -1,4 +1,5 @@
 #include "viewer/actor_binding.hpp"
+#include <unordered_map>
 #include "viewer/equipment.hpp"
 #include "dao/world/actor_binding.hpp"
 
@@ -428,6 +429,7 @@ void bind_placed_creatures(ActorBindingState& state) {
                                   }),
                    meshes.end());
     }
+    std::unordered_map<std::string, dao::world::RenderModel> morph_target_cache;
     for (const auto& mesh_name : meshes) {
       const auto hierarchy_resolution = manager.resolve(mesh_name);
       if (std::getenv("DAO_AREA_DEBUG") != nullptr && bound < 3) {
@@ -469,6 +471,9 @@ void bind_placed_creatures(ActorBindingState& state) {
         continue;
       }
       auto model = dao::world::build_render_model(mesh, hierarchy);
+      if (is_player_actor && !morph.morph_weights.empty()) {
+        apply_head_morph_targets(manager, morph, model, morph_target_cache);
+      }
       if (live_body != nullptr && !hierarchy.facial_blueprint.empty() &&
           live_body->facial_blueprint_name.empty()) {
         live_body->facial_blueprint_name = hierarchy.facial_blueprint;

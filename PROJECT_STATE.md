@@ -934,6 +934,22 @@ Retail Aedan save load logs `save morph: embedded MORP blob 53270 bytes decoded
 ctest 56/56, pytest 529 passed/20 skipped, compare_savegame 1240/1240 + byte
 identical patch. Details in `docs/native/phase-156-retail-morph-blob-decode.md`.
 
+## Phase 157 — Head morph targets + Eyes-group sliders
+
+Preset `23018` model weights are parsed into `HeadMorph` and applied to render
+vertices with the engine's material-matched, duplicate-seam-aligned
+`weight*(target-base)` delta blending; applied to walking bodies, portraits and
+cutscene PLAYER bodies (`morph targets:` debug log). Eyes group now has Eye Shape
+(0..4), Eye Spacing/Height/Size (-1..1 scaled via GUIPaperdoll race/gender slider
+scales) and Eye Color rows wired to morph weight / tint overrides; `--hero-morph`
+extends to 25 tokens (6 hair + 12 skin + 7 eyes) and save `DMORPH1` envelopes
+persist them. Verified real-install chargen shots (`eye sliders: shape=4
+spacing=-1.00 height=1.00 size=1.00 color=10`), headless default/25-token save
+reloads (weights 24→32, head applied 18→19, eye mesh 5→6), ctest 56/56, pytest
+529/20 skipped. Details in
+`docs/native/phase-157-chargen-morph-targets-eyes.md` and
+`docs/reverse-engineering/phase-157-morph-target-sliders.md`.
+
 ## Next Move
 
 1. Real combat follow-up (phases 94/95 targeting, hover glow, 1-point contact,
