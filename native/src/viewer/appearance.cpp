@@ -594,6 +594,16 @@ void apply_head_morph_overrides(const ResourceManager& manager,
   }
   if (overrides.override_skin_tone && !overrides.skin_tone_tint.empty()) {
     morph.skin_tint = overrides.skin_tone_tint;
+    // The baked face palette uses mml_vTintMaskColours slot 8 (the skin
+    // channel colour) instead of the body tint, so carry the palette colour
+    // across or the head keeps the preset's skin tone.
+    float colour[4] = {1.0F, 1.0F, 1.0F, 1.0F};
+    if (read_tint(manager, morph.skin_tint, 14006, colour)) {
+      for (std::size_t component = 0; component < 4; ++component) {
+        morph.tint_mask_colours[8][component] = colour[component];
+      }
+      morph.has_tint_mask_colours = true;
+    }
   }
   auto apply_makeup = [&](bool colour_set, const std::string& palette, bool intensity_set,
                           float intensity, std::size_t opacity_component, std::size_t colour_slot,

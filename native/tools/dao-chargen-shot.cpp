@@ -321,8 +321,9 @@ int main(int argc, char** argv) {
   // tattoo mask/color/intensity.
   menu.click(471, 86 + 1 * 34 + 16);  // Skin group
   shot("appearance_skin_group");
+  menu.click(730 + 150, 86 + 1 * 34 + 15);  // Skin tone -> last only
+  shot("appearance_skin_tone");
   menu.click(730 + 150, 86 + 0 * 34 + 15);  // Skin complexion -> last
-  menu.click(730 + 150, 86 + 1 * 34 + 15);  // Skin tone -> last
   menu.click(730 + 150, 86 + 2 * 34 + 15);  // Tattoo -> last entry
   menu.click(730 + 150, 86 + 3 * 34 + 15);  // Tattoo color -> last (pink)
   menu.click(730 + 150, 86 + 4 * 34 + 15);  // Tattoo intensity -> 1.00

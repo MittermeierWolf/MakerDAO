@@ -887,6 +887,18 @@ intensity 1.00; changed skin + pink tattoo visible in portrait and body). Detail
 and RE facts in `docs/native/phase-153-chargen-skin-sliders.md` and
 `docs/reverse-engineering/phase-153-skin-sliders.md`.
 
+## Phase 154 — Skin Tone applies to face/head too
+
+Skin Tone changed exposed body skin but not the head because the face palette
+bake uses `mml_vTintMaskColours` slot 8 while `apply_head_morph_overrides` only
+updated `morph.skin_tint` (body tint). The override now also reads the selected
+`t1_skn_*` palette at `.tnt` field 14006 and writes it into
+`morph.tint_mask_colours[8]`. Verified via `dao-chargen-shot` isolated Skin Tone
+frame `09_appearance_skin_tone.bmp` (Skin Tone 6): 2,614 strong-diff pixels in the
+circular portrait and 905 in the left-preview head crop vs the all-Preset frame,
+with the face darkening to match the body. ctest 56/56, pytest 528 passed/20
+skipped. Details in `docs/native/phase-154-skin-tone-header-fix.md`.
+
 ## Next Move
 
 1. Real combat follow-up (phases 94/95 targeting, hover glow, 1-point contact,
