@@ -184,10 +184,11 @@ int main(int argc, char** argv) {
     const auto nose_settings = menu.appearance_nose_settings();
     const auto mouth_settings = menu.appearance_mouth_settings();
     const auto jaw_settings = menu.appearance_jaw_settings();
+    const auto neck_settings = menu.appearance_neck_settings();
     const auto& chargen_data = menu.data();
     const auto morph_overrides = dao::tools::chargen_morph_overrides(
         chargen_data, race, gender, menu.selected_background(), hair_sliders, skin_settings,
-        eyes_settings, nose_settings, mouth_settings, jaw_settings);
+        eyes_settings, nose_settings, mouth_settings, jaw_settings, neck_settings);
     char portrait_key_buffer[256];
     std::snprintf(portrait_key_buffer, sizeof(portrait_key_buffer),
                   "%d:%d:%s:%.4f:%.4f:%.4f:%.4f:%.4f:%d:%.4f", race, gender, preset.c_str(),
@@ -417,6 +418,19 @@ int main(int argc, char** argv) {
                 static_cast<double>(jw.brow_depth), static_cast<double>(jw.brow_height),
                 static_cast<double>(jw.chin_height), static_cast<double>(jw.chin_depth),
                 static_cast<double>(jw.chin_width), static_cast<double>(jw.jaw_width));
+  }
+  // Neck / Ears group: show the three rows and exercise each slider.
+  menu.click(471, 86 + 7 * 34 + 16);  // Neck / Ears group
+  shot("appearance_neck_group");
+  menu.click(710 + 170, 86 + 0 * 34 + 15);  // Ear Height -> +1
+  menu.click(710, 86 + 1 * 34 + 15);        // Ear Size -> -1
+  menu.click(710 + 170, 86 + 2 * 34 + 15);  // Neck Thickness -> +1
+  shot("appearance_neck_changed");
+  {
+    const auto nk = menu.appearance_neck_settings();
+    std::printf("neck/ears sliders: ear_height=%.2f ear_size=%.2f neck_thickness=%.2f\n",
+                static_cast<double>(nk.ear_height), static_cast<double>(nk.ear_size),
+                static_cast<double>(nk.neck_thickness));
   }
   // Portrait group: show slider rows and exercise a camera/backdrop change.
   menu.click(471, 86 + 8 * 34 + 16);  // Portrait group

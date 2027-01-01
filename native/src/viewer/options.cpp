@@ -21,7 +21,8 @@ bool parse_hero_morph_spec(std::string_view spec_view, HeadMorphOverrides& hero_
     start = bar + 1;
   }
   bool ok = parts.size() == 6 || parts.size() == 18 || parts.size() == 25 ||
-            parts.size() == 35 || parts.size() == 39 || parts.size() == 50;
+            parts.size() == 35 || parts.size() == 39 || parts.size() == 50 ||
+            parts.size() == 53;
   auto parse_int = [&](const std::string& token, int fallback) -> int {
     if (token == "-" || token == "-2" || token.empty()) {
       return -2;
@@ -209,7 +210,7 @@ bool parse_hero_morph_spec(std::string_view spec_view, HeadMorphOverrides& hero_
     parse_mouth_weight(parts[38], hero_morph.override_overbite_underbite,
                        hero_morph.overbite_underbite_weight);
   }
-  if (parts.size() == 50) {
+  if (parts.size() >= 50) {
     auto parse_jaw_weight = [&](const std::string& token, bool& flag, float& dst) {
       if (token == "-" || token.empty()) {
         return;
@@ -242,6 +243,28 @@ bool parse_hero_morph_spec(std::string_view spec_view, HeadMorphOverrides& hero_
     parse_jaw_weight(parts[47], hero_morph.override_chin_depth, hero_morph.chin_depth_weight);
     parse_jaw_weight(parts[48], hero_morph.override_chin_width, hero_morph.chin_width_weight);
     parse_jaw_weight(parts[49], hero_morph.override_jaw_width, hero_morph.jaw_width_weight);
+  }
+  if (parts.size() == 53) {
+    auto parse_neck_weight = [&](const std::string& token, bool& flag, float& dst) {
+      if (token == "-" || token.empty()) {
+        return;
+      }
+      try {
+        const float value = std::stof(token);
+        if (!(value >= -4.0F && value <= 4.0F)) {
+          ok = false;
+          return;
+        }
+        flag = true;
+        dst = value;
+      } catch (const std::exception&) {
+        ok = false;
+      }
+    };
+    parse_neck_weight(parts[50], hero_morph.override_ear_height, hero_morph.ear_height_weight);
+    parse_neck_weight(parts[51], hero_morph.override_ear_size, hero_morph.ear_size_weight);
+    parse_neck_weight(parts[52], hero_morph.override_neck_thickness,
+                      hero_morph.neck_thickness_weight);
   }
   return ok;
 }
@@ -533,9 +556,9 @@ OptionParseResult parse_viewer_options(int argc, char** argv) {
       hero_sound_set = argv[++index];
     } else if (argument == "--hero-morph" && index + 1 < argc) {
       if (!parse_hero_morph_spec(argv[++index], hero_morph)) {
-        std::cerr << "dao-area-view: --hero-morph expects 6, 18, 25, 35, 39 or 50 "
+        std::cerr << "dao-area-view: --hero-morph expects 6, 18, 25, 35, 39, 50 or 53 "
                      "pipe-separated fields (hair|beard|hairtint|browtint|eyebrows|stubble"
-                     "[|skin...][|eyes...][|nose...][|mouth...][|jaw...])\n";
+                     "[|skin...][|eyes...][|nose...][|mouth...][|jaw...][|neck...])\n";
         result.ok = false;
         result.status = 2;
         return result;

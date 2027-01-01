@@ -986,6 +986,19 @@ vision-intact face/portrait; ctest 56/56, pytest 529/20 skipped. Details in
 `docs/native/phase-160-chargen-jaw-sliders.md` and
 `docs/reverse-engineering/phase-160-jaw-sliders.md`.
 
+## Phase 161 — Neck / Ears-group sliders (all Appearance groups functional)
+
+Appearance group 7 (`Neck / Ears`) now has Ear Height, Ear Size (unsigned
+GUIPaperdoll id32 mapping) and Neck Thickness rows wired to face morph pairs
+`UH_EAR_01/06`, `UH_EAR_05/03`, `UH_NEC_02/03`; `--hero-morph` extends to 53
+tokens (50 + 3 neck/ear weights), and save `DMORPH1` envelopes persist/reload
+them. All ten Appearance groups now have functional controls. Verified
+real-install chargen shots (`neck/ears sliders: ear_height=1.00 ear_size=-1.00
+neck_thickness=1.00`), 53-token save reload log (`save morph: preset ...`),
+ctest 56/56, pytest 529/20 skipped. Details in
+`docs/native/phase-161-chargen-neck-sliders.md` and
+`docs/reverse-engineering/phase-161-neck-sliders.md`.
+
 ## Next Move
 
 1. Real combat follow-up (phases 94/95 targeting, hover glow, 1-point contact,

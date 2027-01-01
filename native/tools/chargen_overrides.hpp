@@ -41,10 +41,15 @@ inline bool has_jaw_overrides(const dao::viewer::HeadMorphOverrides& o) {
          o.override_chin_depth || o.override_chin_width || o.override_jaw_width;
 }
 
+inline bool has_neck_overrides(const dao::viewer::HeadMorphOverrides& o) {
+  return o.override_ear_height || o.override_ear_size || o.override_neck_thickness;
+}
+
 inline bool has_any_overrides(const dao::viewer::HeadMorphOverrides& o) {
   return o.override_hair || o.override_beard || o.override_hair_colour || o.override_brow_colour ||
          o.eyebrows != -2 || o.stubble != -2 || has_skin_overrides(o) || has_eye_overrides(o) ||
-         has_nose_overrides(o) || has_mouth_overrides(o) || has_jaw_overrides(o);
+         has_nose_overrides(o) || has_mouth_overrides(o) || has_jaw_overrides(o) ||
+         has_neck_overrides(o);
 }
 
 /// Race/gender index used by GUIPaperdoll::GetRaceGenderIndex/GetMorphSliderScales:
@@ -114,7 +119,8 @@ inline dao::viewer::HeadMorphOverrides chargen_morph_overrides(
     const dao::content::ChargenData& data, int race, int gender, int background,
     const std::array<int, 6>& hair, const ui::ChargenSkinSettings& skin,
     const ui::ChargenEyesSettings& eyes, const ui::ChargenNoseSettings& nose,
-    const ui::ChargenMouthSettings& mouth, const ui::ChargenJawSettings& jaw) {
+    const ui::ChargenMouthSettings& mouth, const ui::ChargenJawSettings& jaw,
+    const ui::ChargenNeckSettings& neck) {
   dao::viewer::HeadMorphOverrides o;
   if (hair[0] >= 0) {
     if (const auto* set = data.hair_presets_for(race, gender);
@@ -373,6 +379,31 @@ inline dao::viewer::HeadMorphOverrides chargen_morph_overrides(
   apply_jaw_slider(jaw.chin_depth, 8, false, o.override_chin_depth, o.chin_depth_weight);
   apply_jaw_slider(jaw.chin_width, 9, false, o.override_chin_width, o.chin_width_weight);
   apply_jaw_slider(jaw.jaw_width, 10, false, o.override_jaw_width, o.jaw_width_weight);
+  static constexpr float kNeckScales[3][6][2] = {
+      {{1.0F, 0.6F}, {0.6F, 1.0F}, {1.0F, 1.0F}, {1.0F, 1.0F}, {1.0F, 0.6F}, {1.0F, 1.0F}},
+      {{0.2F, 1.0F}, {0.2F, 1.0F}, {1.0F, 1.0F}, {1.0F, 1.0F}, {0.4F, 1.0F}, {0.4F, 1.0F}},
+      {{1.0F, 0.4F}, {0.6F, 0.4F}, {1.0F, 0.4F}, {0.6F, 1.0F}, {0.8F, 0.2F}, {0.4F, 0.3F}},
+  };
+  if (neck.ear_height >= -1.5F) {
+    o.override_ear_height = true;
+    const float value = std::clamp(neck.ear_height, -1.0F, 1.0F);
+    o.ear_height_weight = slider_value_to_weight(value, kNeckScales[0][race_gender][0],
+                                                 kNeckScales[0][race_gender][1]);
+  }
+  if (neck.ear_size >= -1.5F) {
+    o.override_ear_size = true;
+    const float value = std::clamp(neck.ear_size, -1.0F, 1.0F);
+    // SetEarSize uses SliderWeightFromValue(0x20, &value, false, false): unsigned mapping.
+    const float lo = kNeckScales[1][race_gender][0];
+    const float hi = kNeckScales[1][race_gender][1];
+    o.ear_size_weight = (value + 1.0F) * 0.5F * (lo + hi) - lo;
+  }
+  if (neck.neck_thickness >= -1.5F) {
+    o.override_neck_thickness = true;
+    const float value = std::clamp(neck.neck_thickness, -1.0F, 1.0F);
+    o.neck_thickness_weight = slider_value_to_weight(value, kNeckScales[2][race_gender][0],
+                                                     kNeckScales[2][race_gender][1]);
+  }
   return o;
 }
 
@@ -409,7 +440,7 @@ inline std::string head_morph_overrides_spec(const dao::viewer::HeadMorphOverrid
   add(o.eyebrows != -2 ? std::to_string(o.eyebrows) : "-2");
   add(o.stubble != -2 ? std::to_string(o.stubble) : "-2");
   if (has_skin_overrides(o) || has_eye_overrides(o) || has_nose_overrides(o) ||
-      has_mouth_overrides(o) || has_jaw_overrides(o)) {
+      has_mouth_overrides(o) || has_jaw_overrides(o) || has_neck_overrides(o)) {
     add(o.override_skin_complexion ? o.skin_diffuse : "-");
     add(o.override_skin_tone ? o.skin_tone_tint : "-");
     add(name_token_or_none(o.blush_palette, o.override_blush_colour));
@@ -424,7 +455,7 @@ inline std::string head_morph_overrides_spec(const dao::viewer::HeadMorphOverrid
     add(morph_float_token(o.tattoo_intensity, o.override_tattoo_intensity));
   }
   if (has_eye_overrides(o) || has_nose_overrides(o) || has_mouth_overrides(o) ||
-      has_jaw_overrides(o)) {
+      has_jaw_overrides(o) || has_neck_overrides(o)) {
     add(o.override_eye_shape
             ? (o.eye_shape_face.empty() ? std::string("none") : o.eye_shape_face)
             : std::string("-"));
@@ -437,7 +468,8 @@ inline std::string head_morph_overrides_spec(const dao::viewer::HeadMorphOverrid
     add(morph_float_token(o.eye_size_weight, o.override_eye_size));
     add(o.override_eye_colour ? o.eye_tint : "-");
   }
-  if (has_nose_overrides(o) || has_mouth_overrides(o) || has_jaw_overrides(o)) {
+  if (has_nose_overrides(o) || has_mouth_overrides(o) || has_jaw_overrides(o) ||
+      has_neck_overrides(o)) {
     add(o.override_nose_shape
             ? (o.nose_shape_target.empty() ? std::string("none") : o.nose_shape_target)
             : std::string("-"));
@@ -451,13 +483,13 @@ inline std::string head_morph_overrides_spec(const dao::viewer::HeadMorphOverrid
     add(morph_float_token(o.tip_depth_weight, o.override_tip_depth));
     add(morph_float_token(o.nostril_width_weight, o.override_nostril_width));
   }
-  if (has_mouth_overrides(o) || has_jaw_overrides(o)) {
+  if (has_mouth_overrides(o) || has_jaw_overrides(o) || has_neck_overrides(o)) {
     add(morph_float_token(o.mouth_height_weight, o.override_mouth_height));
     add(morph_float_token(o.lip_size_weight, o.override_lip_size));
     add(morph_float_token(o.mouth_width_weight, o.override_mouth_width));
     add(morph_float_token(o.overbite_underbite_weight, o.override_overbite_underbite));
   }
-  if (has_jaw_overrides(o)) {
+  if (has_jaw_overrides(o) || has_neck_overrides(o)) {
     add(morph_float_token(o.cheekbone_depth_weight, o.override_cheekbone_depth));
     add(morph_float_token(o.cheekbone_width_weight, o.override_cheekbone_width));
     add(morph_float_token(o.cheek_shallow_full_weight, o.override_cheek_shallow_full));
@@ -469,6 +501,11 @@ inline std::string head_morph_overrides_spec(const dao::viewer::HeadMorphOverrid
     add(morph_float_token(o.chin_depth_weight, o.override_chin_depth));
     add(morph_float_token(o.chin_width_weight, o.override_chin_width));
     add(morph_float_token(o.jaw_width_weight, o.override_jaw_width));
+  }
+  if (has_neck_overrides(o)) {
+    add(morph_float_token(o.ear_height_weight, o.override_ear_height));
+    add(morph_float_token(o.ear_size_weight, o.override_ear_size));
+    add(morph_float_token(o.neck_thickness_weight, o.override_neck_thickness));
   }
   return spec;
 }

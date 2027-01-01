@@ -164,6 +164,14 @@ struct HeadMorphOverrides {
   float chin_width_weight = 0.0F;
   bool override_jaw_width = false;
   float jaw_width_weight = 0.0F;
+
+  // Neck / Ears-group shape sliders (morph target weights).
+  bool override_ear_height = false;
+  float ear_height_weight = 0.0F;
+  bool override_ear_size = false;
+  float ear_size_weight = 0.0F;
+  bool override_neck_thickness = false;
+  float neck_thickness_weight = 0.0F;
 };
 
 [[nodiscard]] std::string trim_nul(std::string text);

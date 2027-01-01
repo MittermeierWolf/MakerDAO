@@ -103,6 +103,14 @@ struct ChargenJawSettings {
   float jaw_width = -2.0F;
 };
 
+/// Neck / Ears-group slider choices; -2 means untouched, keep preset value.
+/// All three are -1..1 normalized slider values.
+struct ChargenNeckSettings {
+  float ear_height = -2.0F;
+  float ear_size = -2.0F;
+  float neck_thickness = -2.0F;
+};
+
 struct ChargenSelection {
   int gender_id = 0;
   int race_id = 0;
@@ -138,6 +146,7 @@ struct ChargenSelection {
   ChargenNoseSettings nose;
   ChargenMouthSettings mouth;
   ChargenJawSettings jaw;
+  ChargenNeckSettings neck;
 };
 
 /// A single visible ability icon in the Skills / Spells-Talents grid.
@@ -273,6 +282,8 @@ class ChargenMenu {
   [[nodiscard]] ChargenMouthSettings appearance_mouth_settings() const;
   /// Current Jaw/Cheeks-group slider choices (Appearance group 6).
   [[nodiscard]] ChargenJawSettings appearance_jaw_settings() const;
+  /// Current Neck / Ears-group slider choices (Appearance group 7).
+  [[nodiscard]] ChargenNeckSettings appearance_neck_settings() const;
   [[nodiscard]] int hovered_ability_id() const;
   [[nodiscard]] int selected_ability_id() const;
 

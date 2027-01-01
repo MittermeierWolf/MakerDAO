@@ -987,6 +987,34 @@ void test_appearance_jaw_sliders() {
   CHECK(cleared.cheekbone_depth == -2.0F && cleared.jaw_width == -2.0F);
 }
 
+void test_appearance_neck_sliders() {
+  ChargenMenu menu;
+  menu.set_data(make_data());
+  menu.reset();
+  click_race_icon(menu, 2, 0);
+  click_next(menu);
+  CHECK(menu.screen() == ChargenScreen::Appearance);
+  menu.click(471.0, 86.0 + 7.0 * 34.0 + 16.0);
+  CHECK(menu.selected_appearance_group() == 7);
+  const auto defaults = menu.appearance_neck_settings();
+  CHECK(defaults.ear_height == -2.0F && defaults.ear_size == -2.0F);
+  CHECK(defaults.neck_thickness == -2.0F);
+  const double track_x = 710.0;
+  const double track_w = 170.0;
+  const auto row_y = [](int row) { return 86.0 + row * 34.0 + 15.0; };
+  menu.click(track_x + track_w, row_y(0));  // Ear Height +1
+  menu.click(track_x, row_y(1));            // Ear Size -1
+  menu.click(track_x + track_w, row_y(2));  // Neck Thickness +1
+  const auto neck = menu.appearance_neck_settings();
+  CHECK(neck.ear_height == 1.0F && neck.ear_size == -1.0F);
+  CHECK(neck.neck_thickness == 1.0F);
+  menu.click(471.0, 86.0 + 0.0 * 34.0 + 16.0);
+  menu.key_right();
+  const auto cleared = menu.appearance_neck_settings();
+  CHECK(cleared.ear_height == -2.0F && cleared.ear_size == -2.0F);
+  CHECK(cleared.neck_thickness == -2.0F);
+}
+
 void test_mage_uses_spells() {
   ChargenMenu menu;
   menu.set_data(make_data());
@@ -1035,5 +1063,6 @@ int main() {
                          {"appearance-nose-sliders", test_appearance_nose_sliders},
                          {"appearance-mouth-sliders", test_appearance_mouth_sliders},
                          {"appearance-jaw-sliders", test_appearance_jaw_sliders},
+                         {"appearance-neck-sliders", test_appearance_neck_sliders},
                          {"mage-spells", test_mage_uses_spells}});
 }

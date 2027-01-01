@@ -1146,6 +1146,18 @@ void apply_head_morph_overrides(const ResourceManager& manager,
     apply_face_pair_slider(morph, "UH_JAW_09a_0", "UH_JAW_10a_0",
                            overrides.jaw_width_weight);
   }
+  if (overrides.override_ear_height) {
+    apply_face_pair_slider(morph, "UH_EAR_01a_0", "UH_EAR_06a_0",
+                           overrides.ear_height_weight);
+  }
+  if (overrides.override_ear_size) {
+    apply_face_pair_slider(morph, "UH_EAR_05a_0", "UH_EAR_03a_0",
+                           overrides.ear_size_weight);
+  }
+  if (overrides.override_neck_thickness) {
+    apply_face_pair_slider(morph, "UH_NEC_02a_0", "UH_NEC_03a_0",
+                           overrides.neck_thickness_weight);
+  }
   prune_zero_weights(morph);
 }
 
