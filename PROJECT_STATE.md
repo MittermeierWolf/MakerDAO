@@ -1119,6 +1119,24 @@ pauldrons fit inside 340x700 with margin. Full-body right-shift tuned to 0.15.
 ctest 56/56, pytest 529/20 skipped. Details in
 `docs/native/phase-170-chargen-lighting-categories.md`.
 
+## Phase 171 — Live `char_stage` character-creation stage
+
+Replaced the baked 340x700 backdrop plate + separate studio `render_paperdoll`
+composite with `ChargenStage`: the `char_stage` room (expanded lightmap Static1
++ realtime `_ll`/`_lc` lights after fixing a double Y/Z transform in
+`level_lighting_for_room`, ARL fog, `fxe_*` haze cards), a floor contact/cast
+shadow, and the live posed character are rendered together under the derived
+retail chargen camera (yaw 150 deg, 10 deg down pitch, 45 deg FOV, 1.9 m fit at
+the `char_chargen` waypoint, cropped to the widened 0,0 490x768 left-field
+preview rect with the retail right-rail slide; baked UI chrome composited over
+the preview in both CPU and GPU paths). Race heights are now race-accurate (dwarf visibly shorter,
+matching the retail reference); character grounding, warm key/green fill, fog
+and dark/warm balance match the retail stills by region-mean measurement. Room
+layer snapshot + LUT grade keep steady-state frames ~10 ms. Shared
+`draw_fx_cards` in `scene_draw`; `SoftwareBackend` gained
+`flush`/`save_state`/`restore_state`. ctest 56/56, pytest 529/20 skipped.
+Details in `docs/native/phase-171-chargen-live-stage.md`.
+
 ## Next Move
 
 1. Real combat follow-up (phases 94/95 targeting, hover glow, 1-point contact,

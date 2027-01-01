@@ -1,70 +1,179 @@
 #include "viewer/chargen_backdrop.hpp"
-#include "viewer/camera_projection.hpp"
+
+#include "dao/ui/chargen_menu.hpp"
+
+#include <deque>
+
+#include "viewer/camera.hpp"
+#include "viewer/common.hpp"
+#include "viewer/effects.hpp"
 #include "viewer/lighting.hpp"
 #include "viewer/material_loading.hpp"
+#include "viewer/room.hpp"
 #include "viewer/room_assembly.hpp"
+#include "viewer/scene.hpp"
+#include "viewer/scene_draw.hpp"
 
 namespace dao::viewer {
 namespace {
 
-[[nodiscard]] std::vector<dao::render::WorldLight> chargen_light_rig_lights(
-    const ResourceManager& manager) {
-  std::vector<dao::render::WorldLight> result;
-  const auto resolution = manager.resolve("el_lr_new_day2.mmh");
-  if (resolution.missing()) {
-    return result;
+constexpr double kPi = 3.14159265358979323846;
+// Retail GUIPaperdollScene::UpdateCamera constants (DAODecomp 0x007B38A0 and
+// the .data block 0x00C0FD64..0x00C0FD84).
+constexpr double kCharGenSubjectHeight = 1.9;
+constexpr double kCameraFitMargin = 1.1;
+constexpr double kCameraFovDegrees = 45.0;
+constexpr double kCameraPitchDegrees = -10.0;
+constexpr double kCameraShift = -0.7;
+// The software stage renders raw linear values without the engine's display
+// grade; boost the `_lc` figure lights so the character reads like the retail
+// key-lit preview against the dark stone room, then apply the grade below.
+constexpr float kCharacterLightBoost = 2.0F;
+// The 1024x768 menu stage; the preview rect is shared with the menu compositor
+// (flat left field up to the baked UI panel edge; chrome is drawn over it).
+constexpr double kStageWidth = 1024.0;
+constexpr double kStageHeight = 768.0;
+constexpr double kPreviewX = dao::ui::kChargenPreviewX;
+constexpr double kPreviewY = dao::ui::kChargenPreviewY;
+constexpr double kPreviewWidth = dao::ui::kChargenPreviewWidth;
+constexpr double kPreviewHeight = dao::ui::kChargenPreviewHeight;
+
+struct ChargenFog {
+  bool enabled = false;
+  std::array<float, 3> colour{0.0F, 0.0F, 0.0F};
+  float cap = 1.0F;
+  float density = 0.0F;
+};
+
+void apply_stage_fog(dao::render::DrawItem& item, const ChargenFog& fog) {
+  item.fog_enabled = fog.enabled && fog.density > 0.0F;
+  if (!item.fog_enabled) {
+    return;
   }
-  try {
-    const auto document =
-        dao::gff4::parse_gff4(manager.read_resolution(resolution), "el_lr_new_day2.mmh");
-    if (!document.top_level) {
-      return result;
+  item.fog_colour[0] = fog.colour[0];
+  item.fog_colour[1] = fog.colour[1];
+  item.fog_colour[2] = fog.colour[2];
+  item.fog_colour[3] = 1.0F;
+  item.fog_params[0] = 1.0F - std::clamp(fog.cap, 0.0F, 1.0F);
+  item.fog_params[1] = fog.density * fog.density;
+}
+
+bool is_head_material(const std::string& name) {
+  static constexpr const char* kNeedles[] = {"_hed",  "_har_", "_eye",   "_ulm",
+                                             "_brow", "_lash", "_stache", "_beard", "_brd_"};
+  for (const char* needle : kNeedles) {
+    if (name.find(needle) != std::string::npos) {
+      return true;
     }
-    dao::gff4::Value4 root;
-    root.kind = dao::gff4::ValueKind::struct_value;
-    root.structure = document.top_level;
-    std::vector<CharacterPointLight> character_lights;
-    std::vector<CharacterPointLight> level_lights;
-    collect_character_point_lights(root, {0.0F, 0.0F, 0.0F}, character_lights, nullptr,
-                                   &level_lights);
-    // The paperdoll rig's domain-2 (``*_L``) lights illuminate the stage room;
-    // domain-1 (``*_C``) lights are the character/portrait rig.
-    for (const auto& source : level_lights) {
-      dao::render::WorldLight light;
-      light.position[0] = source.position[0];
-      light.position[1] = source.position[1];
-      light.position[2] = source.position[2];
-      light.reach = source.reach;
-      for (std::size_t channel = 0; channel < 4; ++channel) {
-        light.colour[channel] = source.colour[channel];
+  }
+  return false;
+}
+
+std::array<double, 3> rotate_y(const std::array<double, 3>& v, double angle) {
+  const double cosine = std::cos(angle);
+  const double sine = std::sin(angle);
+  return {v[0] * cosine + v[2] * sine, v[1], -v[0] * sine + v[2] * cosine};
+}
+
+std::array<double, 3> cross(const std::array<double, 3>& a, const std::array<double, 3>& b) {
+  return {a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]};
+}
+
+std::array<double, 3> normalise(const std::array<double, 3>& v) {
+  const double length = std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
+  if (length < 1e-12) {
+    return {0.0, 0.0, 0.0};
+  }
+  return {v[0] / length, v[1] / length, v[2] / length};
+}
+
+// Apply the per-part linear blend skinning and part placement to one vertex.
+std::array<double, 3> posed_vertex(const std::vector<dao::render::Mat4>* palette,
+                                   const dao::render::Vertex& vertex, const Mat4& part_model,
+                                   const Mat4& world) {
+  float px = vertex.px;
+  float py = vertex.py;
+  float pz = vertex.pz;
+  if (palette != nullptr && !palette->empty()) {
+    float sx = 0.0F, sy = 0.0F, sz = 0.0F, total = 0.0F;
+    for (int influence = 0; influence < 4; ++influence) {
+      const float weight = vertex.weights[influence];
+      if (weight == 0.0F || vertex.bones[influence] >= palette->size()) {
+        continue;
       }
-      result.push_back(light);
+      const Mat4& bone = (*palette)[vertex.bones[influence]];
+      sx += weight * (bone.m[0] * px + bone.m[4] * py + bone.m[8] * pz + bone.m[12]);
+      sy += weight * (bone.m[1] * px + bone.m[5] * py + bone.m[9] * pz + bone.m[13]);
+      sz += weight * (bone.m[2] * px + bone.m[6] * py + bone.m[10] * pz + bone.m[14]);
+      total += weight;
     }
-  } catch (const std::exception&) {
-    result.clear();
+    if (total > 1e-4F) {
+      px = sx;
+      py = sy;
+      pz = sz;
+    }
   }
-  return result;
+  const Mat4 model_world = Mat4::multiply(world, part_model);
+  return {model_world.m[0] * px + model_world.m[4] * py + model_world.m[8] * pz +
+              model_world.m[12],
+          model_world.m[1] * px + model_world.m[5] * py + model_world.m[9] * pz +
+              model_world.m[13],
+          model_world.m[2] * px + model_world.m[6] * py + model_world.m[10] * pz +
+              model_world.m[14]};
 }
 
 }  // namespace
 
-bool build_chargen_backdrop(const ResourceManager& manager, int width, int height,
-                            std::vector<std::uint8_t>& out_rgba) {
-  if (width <= 0 || height <= 0) {
+struct ChargenStage::Impl {
+  bool ready = false;
+  std::vector<dao::render::MeshData> meshes;
+  std::vector<dao::render::DrawItem> room_items;
+  std::deque<std::string> room_names;
+  std::vector<FxInstance> fx_instances;
+  std::map<std::string, FxKind> fx_kinds;
+  std::map<std::string, dao::render::Texture> fx_textures;
+  ChargenFog fog;
+  dao::render::WorldLighting character_lighting{};
+  dao::render::Texture shadow_texture;
+  dao::render::MeshData shadow_mesh;
+  // Cached static room layer for the current camera (colour + depth), so
+  // animation/hover frames only rasterise the live character, shadow and fx.
+  bool room_cache_valid = false;
+  std::array<float, 16> room_cache_vp{};
+  std::vector<std::uint8_t> room_cache_color;
+  std::vector<float> room_cache_depth;
+  std::array<double, 3> char_position_area{0.0, 0.0, 0.0};
+  std::array<double, 4> char_orientation{0.0, 0.0, 0.0, 1.0};
+  Mat4 char_world{};
+};
+
+ChargenStage::ChargenStage() : impl_(std::make_unique<Impl>()) {}
+ChargenStage::~ChargenStage() = default;
+bool ChargenStage::ready() const { return impl_->ready; }
+
+bool ChargenStage::build(const ResourceManager& manager, std::string* error) {
+  impl_->ready = false;
+  const auto fail = [&](const char* reason) {
+    if (error != nullptr) {
+      *error = reason;
+    }
     return false;
-  }
+  };
   const auto area_resolution = manager.resolve("char_stage.are");
   if (area_resolution.missing() || !area_resolution.winner.has_value()) {
-    return false;
+    return fail("char_stage.are missing");
   }
   std::string area_env;
   std::unique_ptr<dao::world::AreaObjects> area;
   std::array<double, 3> waypoint{0.0, 0.0, 0.0};
+  std::array<double, 4> waypoint_orientation{0.0, 0.0, 0.0, 1.0};
+  bool have_chargen = false;
+  bool have_player = false;
   try {
     const auto document = dao::gff3::parse_gff3(manager.read_resolution(area_resolution),
                                                 area_resolution.winner->name);
     if (!document.root) {
-      return false;
+      return fail("unreadable char_stage.are");
     }
     if (const auto* layout = document.root->find("Layout"); layout != nullptr) {
       if (const auto* text = std::get_if<std::string>(&layout->value.storage);
@@ -77,25 +186,35 @@ bool build_chargen_backdrop(const ResourceManager& manager, int width, int heigh
     }
     auto parsed = dao::world::parse_area_objects(document);
     for (const auto& object : parsed.objects) {
-      if (object.kind == "waypoint" && object.tag.has_value() &&
-          *object.tag == "char_player") {
+      if (object.kind != "waypoint" || !object.tag.has_value()) {
+        continue;
+      }
+      if (*object.tag == "char_chargen") {
         waypoint = object.position;
+        waypoint_orientation = object.orientation;
+        have_chargen = true;
         break;
+      }
+      if (!have_player && *object.tag == "char_player") {
+        waypoint = object.position;
+        waypoint_orientation = object.orientation;
+        have_player = true;
       }
     }
     area = std::make_unique<dao::world::AreaObjects>(std::move(parsed));
   } catch (const std::exception&) {
-    return false;
+    return fail("failed to read char_stage.are");
   }
   if (area_env.empty() || !area) {
-    return false;
+    return fail("char_stage layout missing");
   }
+  (void)have_chargen;
 
-  dao::viewer::Accumulator accumulator;
+  Accumulator accumulator;
   CollisionSoup collision;
   std::vector<const AreaObject*> creatures;
   std::vector<std::int64_t> exclude_flags;
-  std::vector<std::string> exclude_models{"fxe_"};
+  std::vector<std::string> exclude_models;
   bool render_rooms = true;
   bool interactive = false;
   bool cut_requested = false;
@@ -109,9 +228,6 @@ bool build_chargen_backdrop(const ResourceManager& manager, int width, int heigh
   std::map<int, std::string> cut_weapon_part_names;
   std::vector<double> cut_actor_heights;
   std::optional<dao::content::SaveGame> loaded_save;
-  std::vector<FxInstance> fx_instances;
-  std::map<std::string, FxKind> fx_kinds;
-  std::map<std::string, dao::render::Texture> fx_textures;
   dao::render::MeshData sky_mesh;
   dao::render::Texture sky_texture;
   bool has_sky = false;
@@ -121,7 +237,6 @@ bool build_chargen_backdrop(const ResourceManager& manager, int width, int heigh
   float room_radius = 0.0F;
   double room_scale = 1.0;
   double tile_shrink = 1.0;
-
   RoomAssemblyState room_state{
       .area = *area,
       .manager = const_cast<ResourceManager&>(manager),
@@ -149,9 +264,9 @@ bool build_chargen_backdrop(const ResourceManager& manager, int width, int heigh
       .cut_weapon_part_names = cut_weapon_part_names,
       .cut_actor_heights = cut_actor_heights,
       .loaded_save = loaded_save,
-      .fx_instances = fx_instances,
-      .fx_kinds = fx_kinds,
-      .fx_textures = fx_textures,
+      .fx_instances = impl_->fx_instances,
+      .fx_kinds = impl_->fx_kinds,
+      .fx_textures = impl_->fx_textures,
       .sky_mesh = sky_mesh,
       .sky_texture = sky_texture,
       .has_sky = has_sky,
@@ -159,102 +274,59 @@ bool build_chargen_backdrop(const ResourceManager& manager, int width, int heigh
   try {
     assemble_area_rooms(room_state);
   } catch (const std::exception&) {
-    return false;
+    return fail("failed to assemble char_stage room");
   }
   if (accumulator.batches.empty()) {
-    return false;
+    return fail("char_stage has no room geometry");
   }
 
-  std::vector<dao::render::MeshData> meshes;
   std::size_t tinted = 0;
   std::size_t textured = 0;
   const std::string no_tint;
-  MaterialLoadingState material_state{.manager = manager,
+  MaterialLoadingState material_state{.manager = const_cast<ResourceManager&>(manager),
                                       .accumulator = accumulator,
                                       .hair_tint = no_tint,
                                       .skin_tint = no_tint,
                                       .eye_tint = no_tint,
-                                      .meshes = meshes,
+                                      .meshes = impl_->meshes,
                                       .tinted = tinted,
                                       .textured = textured};
   load_area_materials(material_state);
 
-  const auto rig_lights = chargen_light_rig_lights(manager);
-  const double aspect = static_cast<double>(width) / static_cast<double>(height);
-  // Match the retail chargen stage camera: standing at the char_player
-  // waypoint looking at the front of the stone arches, with the flagstone
-  // floor visible under the character's feet.
-  // Room, waypoint and light positions are assembled in render space (Y-up,
-  // y_up_to_z_up applied): area (x, y, z) -> (x, z, -y).
-  // Aim slightly right of the waypoint so the central fluted column lands on
-  // the left third of the narrow panel (retail stage composition) while the
-  // character, composited to the right, stands in front of the wall/floor.
-  const std::array<double, 3> target{waypoint[0] + 0.78, waypoint[2] + 0.0, -waypoint[1]};
-  const Mat4 view_projection =
-      camera_build_projection(true, target, 3.14159265358979323846, 0.22, 5.4,
-                              {0.0, 0.0, 1.0}, aspect, 60.0);
+  // Environment fog from the layout ARL (same source as room assembly).
+  if (const auto layout_path = find_area_layout(manager.root(), area_env)) {
+    const auto sky = read_sky_settings(*layout_path);
+    impl_->fog.enabled = sky.fog_intensity > 0.0F;
+    impl_->fog.colour = sky.fog_color;
+    impl_->fog.cap = sky.fog_cap;
+    impl_->fog.density = sky.fog_intensity;
+  }
 
-  dao::render::SoftwareBackend backend;
-  backend.begin_frame(width, height, dao::render::Color{7, 8, 10, 255});
+  // Room draw items: Static1 per-pixel model (lightmap RGB + alpha-masked
+  // realtime `_ll` stage lights + nalt ambient), same as the area renderer.
+  impl_->room_items.clear();
+  impl_->room_items.reserve(accumulator.batches.size());
   std::size_t mesh_index = 0;
   for (auto& [name, batch] : accumulator.batches) {
-    if (mesh_index >= meshes.size()) {
+    if (mesh_index >= impl_->meshes.size()) {
       break;
     }
     dao::render::DrawItem item;
-    item.mesh = &meshes[mesh_index];
+    item.mesh = &impl_->meshes[mesh_index];
     const MaterialResources* resources = batch.material_res;
     const dao::render::Texture* diffuse =
         resources != nullptr ? &resources->texture
                              : (batch.texture.width > 0 ? &batch.texture : nullptr);
     item.texture = diffuse != nullptr && diffuse->width > 0 ? diffuse : nullptr;
-    item.transform = view_projection;
-    item.normals = Mat4{};
     item.lit = true;
     item.world_lit = true;
     item.world = Mat4{};
-    item.lightmapped = false;
-    item.lightmap = nullptr;
-    auto lighting = level_lighting_for_room(batch.lighting_room);
-    // Low-key studio fill matching the retail chargen chamber; the room's own
-    // lightmaps/light rig alone leave the stone almost black in software.
-    lighting.ambient[0] = 0.060F;
-    lighting.ambient[1] = 0.052F;
-    lighting.ambient[2] = 0.040F;
-    // Overhead stage key from the paperdoll light rig shape: horizontal floor
-    // catches a warm pool while vertical walls/columns stay in low ambient.
-    lighting.sun_direction[0] = 0.0F;
-    lighting.sun_direction[1] = -1.0F;
-    lighting.sun_direction[2] = 0.0F;
-    lighting.sun_colour[0] = 0.55F;
-    lighting.sun_colour[1] = 0.45F;
-    lighting.sun_colour[2] = 0.33F;
-    if (!rig_lights.empty()) {
-      lighting.count = 0;
-      for (const auto& source : rig_lights) {
-        if (lighting.count >= 4) {
-          break;
-        }
-        auto light = source;
-        // The rig is authored for the full paperdoll renderer; the backdrop
-        // plate keeps its directional shape at low intensity so the stone
-        // wall/columns stay dim while the floor pool reads.
-        for (float& channel : light.colour) {
-          channel *= 0.12F;
-        }
-        lighting.lights[lighting.count++] = light;
-      }
-      // Keep one room-local fill light in the remaining slot.
-      if (lighting.count < 4) {
-        const auto base = level_lighting_for_room(batch.lighting_room);
-        if (base.count > 0) {
-          lighting.lights[lighting.count++] = base.lights[0];
-        }
-      }
-    }
-    item.lighting = lighting;
+    item.lighting = level_lighting_for_room(batch.lighting_room);
+    item.lightmap = batch.lightmap_texture;
+    item.lightmapped = batch.lightmapped;
     item.alpha_test = batch.alpha_test;
-    item.debug_name = name.c_str();
+    impl_->room_names.push_back(name);
+    item.debug_name = impl_->room_names.back().c_str();
     std::copy(std::begin(batch.tint), std::end(batch.tint), item.tint);
     item.tint_luminance = batch.tint_luminance;
     item.colour = batch.colour;
@@ -268,137 +340,483 @@ bool build_chargen_backdrop(const ResourceManager& manager, int width, int heigh
     } else if (batch.tint_mask.width > 0) {
       item.tint_mask = &batch.tint_mask;
     }
-    item.fog_enabled = false;
     item.glow[0] = item.glow[1] = item.glow[2] = item.glow[3] = 0.0F;
-    backend.draw(item);
+    apply_stage_fog(item, impl_->fog);
+    impl_->room_items.push_back(item);
     ++mesh_index;
   }
+
+  if (std::getenv("DAO_CHARGEN_BACKDROP_DEBUG") != nullptr) {
+    // Probe the room surface height around the char_chargen waypoint.
+    const double cx = waypoint[0];
+    const double cz = -waypoint[1];
+    float low = 1e9F, high = -1e9F;
+    for (const auto& mesh : impl_->meshes) {
+      for (const auto& vertex : mesh.vertices) {
+        if (std::abs(vertex.px - static_cast<float>(cx)) < 1.2F &&
+            std::abs(vertex.pz - static_cast<float>(cz)) < 1.2F) {
+          low = std::min(low, vertex.py);
+          high = std::max(high, vertex.py);
+        }
+      }
+    }
+    std::fprintf(stderr, "chargen stage: floor probe near waypoint y %.3f..%.3f (waypoint y %.3f)\n",
+                 low, high, waypoint[2]);
+  }
+  // Character lighting: `_lc` figure lights (affectDomain 1) evaluated in
+  // world space, with the `_ll` nalt ambient as the indirect fill stand-in.
+  dao::render::WorldLighting lighting{};
+  const CharacterLightSet* level_set = nullptr;
+  const CharacterLightSet* figure_set = nullptr;
+  const CharacterLightSet* ambient_set = nullptr;
+  for (const auto& set : character_light_sets()) {
+    if (!set.level_lights.empty() && level_set == nullptr) {
+      level_set = &set;
+    }
+    if (!set.lights.empty() && figure_set == nullptr) {
+      figure_set = &set;
+    }
+    if (set.has_ambient && ambient_set == nullptr) {
+      ambient_set = &set;
+    }
+  }
+  // `_lc` figure lights carry the validated retail chargen key/fill rig
+  // (warm key + green/teal fills); `_ll` level lights at reach 3 fall off too
+  // hard on the legs and leave the character murky.
+  const CharacterLightSet* chosen = figure_set != nullptr ? figure_set : level_set;
+  for (int channel = 0; channel < 3; ++channel) {
+    const float ambient =
+        ambient_set != nullptr ? ambient_set->ambient[static_cast<std::size_t>(channel)] : 0.03F;
+    lighting.ambient[channel] = ambient * kCharacterLightBoost;
+  }
+  lighting.ambient[3] = 1.0F;
+  if (chosen != nullptr) {
+    const auto& source_lights =
+        chosen == figure_set ? chosen->lights : chosen->level_lights;
+    lighting.count = static_cast<int>(std::min<std::size_t>(source_lights.size(), 4));
+    for (int index = 0; index < lighting.count; ++index) {
+      const auto& source = source_lights[static_cast<std::size_t>(index)];
+      auto& destination = lighting.lights[static_cast<std::size_t>(index)];
+      destination.position[0] = source.position[0];
+      destination.position[1] = source.position[1];
+      destination.position[2] = source.position[2];
+      destination.reach = source.reach;
+      for (std::size_t channel = 0; channel < 3; ++channel) {
+        destination.colour[channel] = source.colour[channel] * kCharacterLightBoost;
+      }
+      destination.colour[3] = 1.0F;
+    }
+  }
+  impl_->character_lighting = lighting;
+
+  // Soft contact/cast shadow blob: 64x64 radial-alpha texture drawn on the
+  // flagstone plane under the posed feet (alpha-blended black).
+  {
+    constexpr int kShadowSize = 64;
+    impl_->shadow_texture.width = kShadowSize;
+    impl_->shadow_texture.height = kShadowSize;
+    impl_->shadow_texture.mipmaps = false;
+    impl_->shadow_texture.rgba.assign(static_cast<std::size_t>(kShadowSize * kShadowSize * 4), 0);
+    for (int y = 0; y < kShadowSize; ++y) {
+      for (int x = 0; x < kShadowSize; ++x) {
+        const double nx = (x + 0.5) / kShadowSize * 2.0 - 1.0;
+        const double ny = (y + 0.5) / kShadowSize * 2.0 - 1.0;
+        const double r2 = nx * nx + ny * ny;
+        const double falloff = r2 < 1.0 ? std::pow(1.0 - r2, 2.0) : 0.0;
+        const double tight = r2 < 1.0 ? std::pow(1.0 - r2, 4.0) * 0.35 : 0.0;
+        const double alpha = std::clamp(0.62 * falloff + tight, 0.0, 0.85);
+        auto* texel =
+            impl_->shadow_texture.rgba.data() + (static_cast<std::size_t>(y) * kShadowSize + x) * 4;
+        texel[0] = 0;
+        texel[1] = 0;
+        texel[2] = 0;
+        texel[3] = static_cast<std::uint8_t>(std::lround(alpha * 255.0));
+      }
+    }
+  }
+  impl_->char_position_area = waypoint;
+  impl_->char_orientation = waypoint_orientation;
+  impl_->char_world = Mat4::multiply(
+      y_up_to_z_up(), dao::render::placement_matrix(waypoint, waypoint_orientation));
+  impl_->ready = true;
+  if (std::getenv("DAO_CHARGEN_BACKDROP_DEBUG") != nullptr) {
+    std::fprintf(stderr,
+                 "chargen stage: ready room batches %zu fx emitters %zu char lights %d ambient "
+                 "%.3f fog(%d %.4f %.3f) waypoint %.3f %.3f %.3f yaw %.1fdeg\n",
+                 impl_->room_items.size(), impl_->fx_instances.size(), lighting.count,
+                 lighting.ambient[0], impl_->fog.enabled ? 1 : 0, impl_->fog.density,
+                 impl_->fog.cap, waypoint[0], waypoint[1], waypoint[2],
+                 2.0 * std::atan2(waypoint_orientation[2], waypoint_orientation[3]) * 180.0 / kPi);
+  }
+  return true;
+}
+
+bool ChargenStage::render(const std::vector<PaperdollPart>& parts, int width, int height,
+                          bool head_preset, double orbit_yaw, double fx_seconds,
+                          std::vector<std::uint8_t>& out_rgba) const {
+  if (!impl_->ready || width <= 0 || height <= 0 || parts.empty()) {
+    return false;
+  }
+  const Mat4& world = impl_->char_world;
+  const std::array<double, 3> char_pos{world.m[12], world.m[13], world.m[14]};
+  const std::array<double, 3> world_up{0.0, 1.0, 0.0};
+  const double pitch = std::abs(kCameraPitchDegrees) * kPi / 180.0;
+  // Retail GUIPaperdollScene camera: orbit yaw 150 deg (2.618 rad) around the
+  // stage, 10 deg down pitch (same Y-up orbit the viewer uses for its derived
+  // retail camera probe: forward = (sin yaw * cos p, -sin p, -cos yaw * cos p)).
+  constexpr double kCameraYaw = 2.618;
+  std::array<double, 3> forward{std::sin(kCameraYaw) * std::cos(pitch), -std::sin(pitch),
+                                -std::cos(kCameraYaw) * std::cos(pitch)};
+  std::array<double, 3> target;
+  double distance = 0.0;
+  double shift = 0.0;
+  const double fov_degrees = kCameraFovDegrees;
+  const double aspect = static_cast<double>(width) / static_cast<double>(height);
+  bool use_crop = false;
+
+  if (head_preset) {
+    // Head/bust close-up: locate the posed head bounds in world space.
+    bool have_head = false;
+    double lo[3] = {1.0e9, 1.0e9, 1.0e9};
+    double hi[3] = {-1.0e9, -1.0e9, -1.0e9};
+    auto grow = [&](const std::array<double, 3>& p) {
+      for (int axis = 0; axis < 3; ++axis) {
+        lo[axis] = std::min(lo[axis], p[axis]);
+        hi[axis] = std::max(hi[axis], p[axis]);
+      }
+    };
+    const auto& body_part = parts.front();
+    if (body_part.meshes != nullptr && body_part.items != nullptr &&
+        body_part.meshes->size() == body_part.items->size()) {
+      for (std::size_t index = 0; index < body_part.meshes->size(); ++index) {
+        const auto& source_item = (*body_part.items)[index];
+        const std::string name =
+            lower_text(source_item.debug_name != nullptr ? source_item.debug_name : "");
+        if (!is_head_material(name)) {
+          continue;
+        }
+        for (const auto& vertex : (*body_part.meshes)[index].vertices) {
+          grow(posed_vertex(body_part.palette, vertex, body_part.model, world));
+        }
+        have_head = true;
+      }
+    }
+    double head_height = 0.28;
+    std::array<double, 3> head_center{char_pos[0], char_pos[1] + 1.62, char_pos[2]};
+    if (have_head && hi[1] > lo[1]) {
+      head_height = hi[1] - lo[1];
+      for (int axis = 0; axis < 3; ++axis) {
+        head_center[axis] = 0.5 * (lo[axis] + hi[axis]);
+      }
+    } else {
+      // Fallback: body bounds top quarter.
+      double blo[3] = {1.0e9, 1.0e9, 1.0e9};
+      double bhi[3] = {-1.0e9, -1.0e9, -1.0e9};
+      for (const auto& part : parts) {
+        if (part.meshes == nullptr || part.meshes->empty()) {
+          continue;
+        }
+        for (std::size_t index = 0; index < part.meshes->size(); ++index) {
+          for (const auto& vertex : (*part.meshes)[index].vertices) {
+            const auto p = posed_vertex(part.palette, vertex, part.model, world);
+            for (int axis = 0; axis < 3; ++axis) {
+              blo[axis] = std::min(blo[axis], p[axis]);
+              bhi[axis] = std::max(bhi[axis], p[axis]);
+            }
+          }
+        }
+      }
+      if (bhi[1] > blo[1]) {
+        head_center = {0.5 * (blo[0] + bhi[0]), bhi[1] - 0.11 * (bhi[1] - blo[1]),
+                       0.5 * (blo[2] + bhi[2])};
+        head_height = 0.28;
+      }
+    }
+    // Keep both pauldrons inside the narrow preview panel: same framing scale
+    // the studio bust used (head height * 1.86), under the retail camera
+    // direction/pitch so the room stays coherent behind the bust.
+    // Same bust framing scale as the narrow phase-170 panel (head height *
+    // 1.86, ~1.27 m visible); under the wider 490 px preview aspect this now
+    // leaves ~65 px margins beside the pauldrons instead of overflowing.
+    const double half_height = head_height * 1.86 * 1.02;
+    distance = half_height / std::tan(0.5 * fov_degrees * kPi / 180.0);
+    target = {head_center[0], head_center[1] - head_height * 0.26, head_center[2]};
+  } else {
+    const double half_height = kCharGenSubjectHeight * 0.5;
+    // Preview shows the full stage height now, so the retail fit margin applies
+    // directly: a 1.9 m human fills ~91% of the panel with head/boot margins.
+    distance = half_height / std::tan(0.5 * fov_degrees * kPi / 180.0) * kCameraFitMargin;
+    target = {char_pos[0], char_pos[1] + half_height, char_pos[2]};
+    // Retail slides the camera along its right rail so the subject sits
+    // left-of-centre; measured against the retail still the character centre
+    // is at ~0.31 of the full 1024 stage (0.31*1024 = 317 px => 0.53 m slide).
+    shift = 0.53;
+    use_crop = true;
+  }
+
+  // Camera orbit (drag): rotate the view around the character's vertical axis.
+  if (std::abs(orbit_yaw) > 1e-6) {
+    forward = rotate_y(forward, orbit_yaw);
+    const std::array<double, 3> pivot{char_pos[0], 0.0, char_pos[2]};
+    const std::array<double, 3> offset_target{target[0] - pivot[0], 0.0, target[2] - pivot[2]};
+    const auto rotated_target = rotate_y(offset_target, orbit_yaw);
+    target[0] = pivot[0] + rotated_target[0];
+    target[2] = pivot[2] + rotated_target[2];
+  }
+  const auto right = normalise(cross(forward, world_up));
+  std::array<double, 3> eye{target[0] - forward[0] * distance, target[1] - forward[1] * distance,
+                            target[2] - forward[2] * distance};
+  if (shift != 0.0) {
+    // Retail `cameraTargetPosition -= shift * XAxis` with shift = -0.7 moves
+    // the camera 0.7 m along its right axis so the subject sits left of the
+    // full-screen centre, which lands in our preview rect.
+    const double lateral = shift;
+    eye[0] += lateral * right[0];
+    eye[1] += lateral * right[1];
+    eye[2] += lateral * right[2];
+  }
+  // The retail camera keeps its fixed orientation while sliding along its
+  // right rail; it does NOT re-aim at the subject (re-aiming cancels the
+  // off-centre composition). Build the view from eye + forward.
+  const std::array<double, 3> look_point{eye[0] + forward[0], eye[1] + forward[1],
+                                         eye[2] + forward[2]};
+  const auto view = make_look_at(eye, look_point, world_up);
+  Mat4 vp;
+  if (use_crop) {
+    // Render the retail 1024x768 full-frame camera framing and crop the
+    // preview rect (0,0,490,768) with a matching off-axis clip transform.
+    const Mat4 full_projection =
+        make_perspective(fov_degrees * kPi / 180.0, kStageWidth / kStageHeight, 0.1, 200.0);
+    const double x_min = kPreviewX / kStageWidth * 2.0 - 1.0;
+    const double x_max = (kPreviewX + kPreviewWidth) / kStageWidth * 2.0 - 1.0;
+    const double y_top = 1.0 - kPreviewY / kStageHeight * 2.0;
+    const double y_bottom = 1.0 - (kPreviewY + kPreviewHeight) / kStageHeight * 2.0;
+    const double half_x = 0.5 * (x_max - x_min);
+    const double center_x = 0.5 * (x_max + x_min);
+    const double half_y = 0.5 * (y_top - y_bottom);
+    const double center_y = 0.5 * (y_top + y_bottom);
+    Mat4 crop;
+    for (float& entry : crop.m) {
+      entry = 0.0F;
+    }
+    crop.m[0] = static_cast<float>(1.0 / half_x);
+    crop.m[5] = static_cast<float>(1.0 / half_y);
+    crop.m[10] = 1.0F;
+    crop.m[12] = static_cast<float>(-center_x / half_x);
+    crop.m[13] = static_cast<float>(-center_y / half_y);
+    crop.m[15] = 1.0F;
+    vp = Mat4::multiply(Mat4::multiply(crop, full_projection), view);
+  } else {
+    const auto projection = make_perspective(fov_degrees * kPi / 180.0, aspect, 0.1, 200.0);
+    vp = Mat4::multiply(projection, view);
+  }
+
+  if (std::getenv("DAO_CHARGEN_BACKDROP_DEBUG") != nullptr) {
+    std::fprintf(stderr, "chargen camera: %s eye %.2f %.2f %.2f target %.2f %.2f %.2f "
+                 "dist %.3f fov %.1f state_world %.2f %.2f %.2f\n",
+                 head_preset ? "head" : "body", eye[0], eye[1], eye[2], target[0],
+                 target[1], target[2], distance, fov_degrees, char_pos[0], char_pos[1],
+                 char_pos[2]);
+  }
+  dao::render::SoftwareBackend backend;
+  backend.begin_frame(width, height, dao::render::Color{6, 5, 4, 255});
+  const std::array<double, 3> eye_render = eye;
+  const std::array<double, 3> target_render = look_point;
+  // Static room (lightmapped stone chamber + `_ll` stage lights + fog).
+  std::array<float, 16> current_vp{};
+  std::copy(std::begin(vp.m), std::end(vp.m), current_vp.begin());
+  const bool cache_hit =
+      impl_->room_cache_valid && impl_->room_cache_vp == current_vp &&
+      backend.restore_state(impl_->room_cache_color, impl_->room_cache_depth);
+  if (!cache_hit) {
+    for (const auto& stored : impl_->room_items) {
+      dao::render::DrawItem item = stored;
+      item.transform = vp;
+      item.view_position[0] = static_cast<float>(eye_render[0]);
+      item.view_position[1] = static_cast<float>(eye_render[1]);
+      item.view_position[2] = static_cast<float>(eye_render[2]);
+      item.view_position[3] = 1.0F;
+      backend.draw(item);
+    }
+    backend.flush();
+    impl_->room_cache_vp = current_vp;
+    backend.save_state(impl_->room_cache_color, impl_->room_cache_depth);
+    impl_->room_cache_valid = true;
+  }
+  // Floor contact/cast shadow from the posed body's foot band.
+  if (!parts.empty() && parts.front().meshes != nullptr && parts.front().items != nullptr &&
+      parts.front().meshes->size() == parts.front().items->size() &&
+      !parts.front().meshes->empty()) {
+    const auto& body_part = parts.front();
+    double min_y = 1.0e9;
+    for (std::size_t index = 0; index < body_part.meshes->size(); ++index) {
+      for (const auto& vertex : (*body_part.meshes)[index].vertices) {
+        const auto p = posed_vertex(body_part.palette, vertex, body_part.model, world);
+        min_y = std::min(min_y, p[1]);
+      }
+    }
+    double lo_x = 1.0e9, hi_x = -1.0e9, lo_z = 1.0e9, hi_z = -1.0e9;
+    bool have_feet = false;
+    for (std::size_t index = 0; index < body_part.meshes->size(); ++index) {
+      for (const auto& vertex : (*body_part.meshes)[index].vertices) {
+        const auto p = posed_vertex(body_part.palette, vertex, body_part.model, world);
+        if (p[1] > min_y + 0.20) {
+          continue;
+        }
+        lo_x = std::min(lo_x, p[0]);
+        hi_x = std::max(hi_x, p[0]);
+        lo_z = std::min(lo_z, p[2]);
+        hi_z = std::max(hi_z, p[2]);
+        have_feet = true;
+      }
+    }
+    if (have_feet) {
+      const double cx = 0.5 * (lo_x + hi_x);
+      const double cz = 0.5 * (lo_z + hi_z);
+      const double rx = std::clamp(0.5 * (hi_x - lo_x) * 1.55 + 0.09, 0.26, 0.52);
+      const double rz = std::clamp(0.5 * (hi_z - lo_z) * 1.55 + 0.07, 0.22, 0.40);
+      // The warm key light sits front-left of the stage: the cast blob shifts
+      // slightly toward the opposite side.
+      std::array<double, 3> shadow_dir{0.55, 0.0, -0.45};
+      if (impl_->character_lighting.count > 0) {
+        const auto& key =
+            impl_->character_lighting.lights[static_cast<std::size_t>(
+                impl_->character_lighting.count - 1)];
+        const double dx = char_pos[0] - key.position[0];
+        const double dz = char_pos[2] - key.position[2];
+        const double len = std::hypot(dx, dz);
+        if (len > 1e-3) {
+          shadow_dir = {dx / len, 0.0, dz / len};
+        }
+      }
+      const double scx = cx + shadow_dir[0] * 0.16;
+      const double scz = cz + shadow_dir[2] * 0.16;
+      const double floor_y = std::max(min_y, char_pos[1]) + 0.008;
+      if (std::getenv("DAO_CHARGEN_BACKDROP_DEBUG") != nullptr) {
+        static bool printed_shadow = false;
+        if (!printed_shadow) {
+          printed_shadow = true;
+          std::fprintf(stderr,
+                       "chargen shadow: min_y %.3f floor_y %.3f centre %.2f %.2f rx %.2f rz %.2f\n",
+                       min_y, floor_y, scx, scz, rx, rz);
+        }
+      }
+      const float corners[4][3] = {
+          {static_cast<float>(scx - rx), static_cast<float>(floor_y),
+           static_cast<float>(scz - rz)},
+          {static_cast<float>(scx + rx), static_cast<float>(floor_y),
+           static_cast<float>(scz - rz)},
+          {static_cast<float>(scx - rx), static_cast<float>(floor_y),
+           static_cast<float>(scz + rz)},
+          {static_cast<float>(scx + rx), static_cast<float>(floor_y),
+           static_cast<float>(scz + rz)}};
+      const float uvs[4][2] = {{0.0F, 0.0F}, {1.0F, 0.0F}, {0.0F, 1.0F}, {1.0F, 1.0F}};
+      impl_->shadow_mesh.vertices.clear();
+      impl_->shadow_mesh.indices = {0, 1, 2, 2, 1, 3};
+      for (int corner = 0; corner < 4; ++corner) {
+        dao::render::Vertex vertex;
+        vertex.px = corners[corner][0];
+        vertex.py = corners[corner][1];
+        vertex.pz = corners[corner][2];
+        vertex.nx = 0.0F;
+        vertex.ny = 1.0F;
+        vertex.nz = 0.0F;
+        vertex.u = uvs[corner][0];
+        vertex.v = uvs[corner][1];
+        impl_->shadow_mesh.vertices.push_back(vertex);
+      }
+      dao::render::DrawItem shadow;
+      shadow.mesh = &impl_->shadow_mesh;
+      shadow.texture = &impl_->shadow_texture;
+      shadow.transform = vp;
+      shadow.lit = false;
+      shadow.world_lit = false;
+      shadow.depth_test = true;
+      shadow.alpha_test = false;
+      shadow.blend = dao::render::Blend::Alpha;
+      shadow.colour = dao::render::Color{0, 0, 0, 255};
+      shadow.debug_name = "chargen_shadow";
+      backend.draw(shadow);
+    }
+  }
+  // Live character (and attached sheathed weapons) inside the same scene.
+  for (const auto& part : parts) {
+    if (part.meshes == nullptr || part.items == nullptr ||
+        part.meshes->size() != part.items->size() || part.meshes->empty()) {
+      continue;
+    }
+    const Mat4 part_world = Mat4::multiply(world, part.model);
+    const Mat4 combined = Mat4::multiply(vp, part_world);
+    Mat4 normal_matrix = part_world;
+    normal_matrix.m[12] = 0.0F;
+    normal_matrix.m[13] = 0.0F;
+    normal_matrix.m[14] = 0.0F;
+    for (std::size_t index = 0; index < part.meshes->size(); ++index) {
+      dao::render::DrawItem item = (*part.items)[index];
+      item.mesh = &(*part.meshes)[index];
+      item.transform = combined;
+      item.normals = normal_matrix;
+      item.lit = true;
+      item.world_lit = true;
+      item.world = part_world;
+      item.lighting = impl_->character_lighting;
+      item.lightmap = nullptr;
+      item.lightmapped = false;
+      item.depth_test = true;
+      item.blend = dao::render::Blend::Opaque;
+      item.alpha_test = (*part.items)[index].alpha_test;
+      item.palette =
+          part.palette != nullptr && !part.palette->empty() ? part.palette->data() : nullptr;
+      item.palette_size = part.palette != nullptr ? static_cast<int>(part.palette->size()) : 0;
+      item.glow[0] = item.glow[1] = item.glow[2] = item.glow[3] = 0.0F;
+      apply_stage_fog(item, impl_->fog);
+      item.view_position[0] = static_cast<float>(eye_render[0]);
+      item.view_position[1] = static_cast<float>(eye_render[1]);
+      item.view_position[2] = static_cast<float>(eye_render[2]);
+      item.view_position[3] = 1.0F;
+      if (item.debug_name == nullptr) {
+        item.debug_name = "character";
+      }
+      backend.draw(item);
+    }
+  }
+  draw_fx_cards(backend, vp, eye_render, target_render, impl_->fx_instances,
+                const_cast<std::map<std::string, FxKind>&>(impl_->fx_kinds),
+                const_cast<std::map<std::string, dao::render::Texture>&>(impl_->fx_textures),
+                fx_seconds);
   auto surface = backend.resolve();
   if (surface.width != width || surface.height != height) {
     return false;
   }
   out_rgba = std::move(surface.rgba);
-  // Low-key stage grade: lift the dim stone floor/wall just enough to read
-  // behind the key-lit character, then vignette the edges to black so the
-  // strip blends into the UI panel like the retail chargen plate.
-  const float exposure = 1.35F;
-  const float gamma = 0.90F;
-  for (int y = 0; y < height; ++y) {
-    const float ny = (static_cast<float>(y) / static_cast<float>(height - 1) - 0.55F) * 2.0F;
-    for (int x = 0; x < width; ++x) {
-      const float nx = (static_cast<float>(x) / static_cast<float>(width - 1) - 0.5F) * 2.0F;
-      const float radius2 = nx * nx * 0.72F + ny * ny * 0.30F;
-      const float vignette = std::clamp(1.0F - 0.52F * radius2, 0.30F, 1.0F);
-      const std::size_t index = (static_cast<std::size_t>(y) * width + x) * 4;
-      for (int channel = 0; channel < 3; ++channel) {
-        float value = static_cast<float>(out_rgba[index + channel]) / 255.0F;
-        value = std::pow(value, gamma) * exposure * vignette;
-        out_rgba[index + channel] =
-            static_cast<std::uint8_t>(std::clamp(value * 255.0F, 0.0F, 255.0F));
+  // Low-key display grade calibrated against the retail chargen still: lift the
+  // dark stone floor/wall to the retail midtones, warm the stone/skin balance
+  // and keep the chamber corners falling off into shadow.
+  constexpr float kExposure = 0.90F;
+  constexpr float kGamma = 0.86F;
+  static const auto grade_lut = [] {
+    constexpr float gains[3] = {1.08F, 1.00F, 0.86F};
+    std::array<std::array<std::uint8_t, 256>, 3> table{};
+    for (std::size_t channel = 0; channel < 3; ++channel) {
+      for (int value = 0; value < 256; ++value) {
+        float linear = std::clamp(static_cast<float>(value) / 255.0F * kExposure, 0.0F, 1.0F);
+        linear = std::pow(linear, kGamma) * gains[channel];
+        table[channel][static_cast<std::size_t>(value)] =
+            static_cast<std::uint8_t>(std::clamp(linear * 255.0F, 0.0F, 255.0F));
       }
-      out_rgba[index + 3] = 255;
     }
+    return table;
+  }();
+  for (std::size_t index = 0; index + 3U < out_rgba.size(); index += 4U) {
+    const std::uint8_t r = out_rgba[index];
+    const std::uint8_t g = out_rgba[index + 1U];
+    const std::uint8_t b = out_rgba[index + 2U];
+    out_rgba[index] = grade_lut[0][r];
+    out_rgba[index + 1U] = grade_lut[1][g];
+    out_rgba[index + 2U] = grade_lut[2][b];
+    out_rgba[index + 3U] = 255U;
   }
   return true;
-}
-
-void composite_chargen_preview(std::vector<std::uint8_t>& preview_rgba,
-                               const std::vector<std::uint8_t>& backdrop_rgba, int width,
-                               int height) {
-  const std::size_t expected =
-      static_cast<std::size_t>(std::max(0, width)) * static_cast<std::size_t>(std::max(0, height)) *
-      4U;
-  if (width <= 0 || height <= 0 || preview_rgba.size() != expected ||
-      backdrop_rgba.size() != expected) {
-    return;
-  }
-  // Measure the rendered silhouette: full opaque bbox center/width plus the
-  // bottom foot band (lowest opaque rows), so the contact shadow follows the
-  // animated pose and dragged yaw automatically.
-  int body_min_x = width;
-  int body_max_x = -1;
-  int bottom_y = -1;
-  for (int y = 0; y < height; ++y) {
-    const std::size_t row = static_cast<std::size_t>(y) * width * 4U;
-    for (int x = 0; x < width; ++x) {
-      if (preview_rgba[row + static_cast<std::size_t>(x) * 4U + 3U] >= 64U) {
-        body_min_x = std::min(body_min_x, x);
-        body_max_x = std::max(body_max_x, x);
-        bottom_y = y;
-      }
-    }
-  }
-  float shadow_cx = 0.0F;
-  float shadow_cy = 0.0F;
-  float shadow_rx = 0.0F;
-  float shadow_ry = 0.0F;
-  bool has_shadow = false;
-  if (bottom_y >= 0 && bottom_y < height - 2 && body_max_x >= body_min_x) {
-    const int band_top = std::max(0, bottom_y - std::max(4, height / 18));
-    int foot_min_x = width;
-    int foot_max_x = -1;
-    for (int y = band_top; y <= bottom_y; ++y) {
-      const std::size_t row = static_cast<std::size_t>(y) * width * 4U;
-      for (int x = 0; x < width; ++x) {
-        if (preview_rgba[row + static_cast<std::size_t>(x) * 4U + 3U] >= 64U) {
-          foot_min_x = std::min(foot_min_x, x);
-          foot_max_x = std::max(foot_max_x, x);
-        }
-      }
-    }
-    if (foot_max_x >= foot_min_x) {
-      const float foot_center = 0.5F * static_cast<float>(foot_min_x + foot_max_x);
-      const float foot_width = static_cast<float>(foot_max_x - foot_min_x + 1);
-      const float body_width = static_cast<float>(body_max_x - body_min_x + 1);
-      // Key light comes from the character's upper left (matching the studio
-      // paper-doll rig), so the soft cast blob shifts slightly right and
-      // towards the viewer on the floor plane.
-      shadow_cx = foot_center + body_width * 0.12F;
-      shadow_cy = static_cast<float>(bottom_y) - body_width * 0.015F;
-      shadow_rx = std::clamp(body_width * 0.84F, foot_width * 1.5F, width * 0.44F);
-      shadow_ry = std::clamp(shadow_rx * 0.25F, 11.0F, height * 0.088F);
-      has_shadow = true;
-    }
-  }
-  for (int y = 0; y < height; ++y) {
-    const std::size_t row = static_cast<std::size_t>(y) * width * 4U;
-    for (int x = 0; x < width; ++x) {
-      const std::size_t index = row + static_cast<std::size_t>(x) * 4U;
-      const std::uint32_t alpha = preview_rgba[index + 3U];
-      if (alpha == 255U) {
-        continue;
-      }
-      float background[4];
-      for (int channel = 0; channel < 4; ++channel) {
-        background[channel] = static_cast<float>(backdrop_rgba[index + channel]);
-      }
-      if (has_shadow) {
-        const float nx = (static_cast<float>(x) - shadow_cx) / shadow_rx;
-        const float ny = (static_cast<float>(y) - shadow_cy) / shadow_ry;
-        const float distance2 = nx * nx + ny * ny;
-        if (distance2 < 1.0F) {
-          const float falloff = 1.0F - distance2;
-          // Two layers: tight contact shadow under the boots plus a wider,
-          // softer ambient/cast pool on the flagstones.
-          const float tight = std::pow(falloff, 2.5F) * 0.54F;
-          const float broad = std::pow(falloff, 1.2F) * 0.34F;
-          const float factor = 1.0F - std::min(0.74F, tight + broad);
-          background[0] *= factor;
-          background[1] *= factor;
-          background[2] *= factor;
-        }
-      }
-      const float inverse = static_cast<float>(255U - alpha) / 255.0F;
-      const float source = static_cast<float>(alpha) / 255.0F;
-      for (int channel = 0; channel < 3; ++channel) {
-        preview_rgba[index + channel] = static_cast<std::uint8_t>(std::clamp(
-            static_cast<float>(preview_rgba[index + channel]) * source +
-                background[channel] * inverse + 0.5F,
-            0.0F, 255.0F));
-      }
-      preview_rgba[index + 3U] = 255U;
-    }
-  }
 }
 
 }  // namespace dao::viewer

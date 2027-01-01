@@ -40,6 +40,17 @@ struct SceneDrawState {
   std::map<std::string, dao::render::Texture>& fx_textures;
 };
 
+/// Draw the area's `fxe_*` particle/fog emitters into an already-open frame.
+/// Returns the number of cards drawn.
+[[nodiscard]] std::uint32_t draw_fx_cards(dao::render::Backend& backend,
+                                          const dao::render::Mat4& view_projection,
+                                          const std::array<double, 3>& eye_render,
+                                          const std::array<double, 3>& target_render,
+                                          const std::vector<FxInstance>& fx_instances,
+                                          std::map<std::string, FxKind>& fx_kinds,
+                                          std::map<std::string, dao::render::Texture>& fx_textures,
+                                          double fx_time);
+
 void draw_area_scene(SceneDrawState& state, const dao::render::Mat4& view_projection,
                      const std::array<double, 3>& eye_render,
                      const std::array<double, 3>& target_render);

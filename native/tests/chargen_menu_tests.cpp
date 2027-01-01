@@ -668,7 +668,7 @@ void test_appearance_portrait() {
   };
   const auto* center = pixel(733, 546);
   CHECK(center[0] == 220 && center[1] == 40 && center[2] == 30 && center[3] == 255);
-  // Full-body preview lands in the dark left stage area (10,40 340x700).
+  // Live stage preview fills the flat left field up to the UI panel edge.
   std::vector<std::uint8_t> preview(4U * 4U * 4U, 0);
   for (std::size_t i = 0; i < preview.size(); i += 4) {
     preview[i] = 30;

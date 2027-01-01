@@ -1004,7 +1004,7 @@ AreaViewTask run_area_view(int argc, char** argv, SDL_Window* shared_window,
       item.transform = projection;
       item.normals = Mat4{};
       const bool unlit_dispatch = std::getenv("DAO_UNLIT") != nullptr;
-      item.lit = !unlit_dispatch && !batch.unlit && !batch.lightmapped;
+      item.lit = !unlit_dispatch && !batch.unlit && !debug_ids;
       item.alpha_test = batch.alpha_test;
       item.debug_name = name.c_str();
       std::copy(std::begin(batch.tint), std::end(batch.tint), item.tint);

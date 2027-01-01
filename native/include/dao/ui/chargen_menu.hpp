@@ -12,6 +12,13 @@
 #include "dao/render/render.hpp"
 
 namespace dao::ui {
+/// Live 3D stage preview rect in logical 1024x768 stage coordinates. Covers
+/// the flat left field up to the baked UI panel edge (chrome is drawn over it
+/// from the baked base layer, matching the retail chargen viewport).
+inline constexpr int kChargenPreviewX = 0;
+inline constexpr int kChargenPreviewY = 0;
+inline constexpr int kChargenPreviewWidth = 490;
+inline constexpr int kChargenPreviewHeight = 768;
 
 /// The five Scaleform scenes of chargen.gfx, in flow order.
 enum class ChargenScreen : int {
@@ -230,7 +237,7 @@ class ChargenMenu {
   void set_portrait(std::vector<std::uint8_t> rgba, int width, int height);
 
   /// Install the full-body character preview (straight-alpha RGBA, e.g.
-  /// 340x700 from viewer::render_paperdoll) shown on the left stage area.
+  /// viewer preview image, shown on the left stage area.)
   void set_preview(std::vector<std::uint8_t> rgba, int width, int height);
 
   /// Reset to the first screen and default selections (Male, Human, Warrior).
@@ -314,6 +321,11 @@ class ChargenMenu {
 
   /// Baked static chrome for one scene (1024x768 RGBA texture).
   [[nodiscard]] const render::Texture* base_texture(ChargenScreen screen) const;
+
+  /// Baked base layer with its flat background pixels made transparent
+  /// (alpha 0), for compositing over the live preview: the UI chrome (title
+  /// ornament, panel caps/borders) then sits on top of the 3D stage.
+  [[nodiscard]] const render::Texture* chrome_texture(ChargenScreen screen) const;
 
   /// Draw dynamic layer into a transparent RGBA buffer at `width`x`height`
   /// stage pixels (the buffer is cleared first). `scale` is the logical

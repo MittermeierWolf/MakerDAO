@@ -612,11 +612,46 @@ struct ChargenMenu::Impl {
   bool art_ready = false;
   std::array<render::Texture, 5> bases;
   std::array<bool, 5> base_ready{};
+  mutable std::array<render::Texture, 5> chrome_bases;
+  mutable std::array<bool, 5> chrome_ready{};
+  mutable std::array<std::vector<std::uint8_t>, 5> chrome_masks;
   mutable std::map<std::string, Image> icons;
   mutable std::map<int, std::unique_ptr<FontFace>> title_faces;
   mutable std::map<int, std::unique_ptr<FontFace>> body_faces;
 
   [[nodiscard]] bool ready() const { return has_data; }
+
+  void ensure_chrome(int index) const {
+    if (index < 0 || index >= 5 || chrome_ready[static_cast<std::size_t>(index)] ||
+        !base_ready[static_cast<std::size_t>(index)]) {
+      return;
+    }
+    const auto slot = static_cast<std::size_t>(index);
+    const auto& base = bases[slot];
+    const std::size_t pixels = static_cast<std::size_t>(base.width) * base.height;
+    auto& mask = chrome_masks[slot];
+    mask.assign(pixels, 0U);
+    render::Texture texture;
+    texture.width = base.width;
+    texture.height = base.height;
+    texture.mipmaps = false;
+    texture.rgba.assign(pixels * 4U, 0U);
+    for (std::size_t i = 0; i < pixels; ++i) {
+      const std::uint8_t* src = &base.rgba[i * 4U];
+      const bool flat_bg = src[0] == 12U && src[1] == 10U && src[2] == 8U;
+      if (flat_bg) {
+        continue;
+      }
+      mask[i] = 1U;
+      std::uint8_t* dst = &texture.rgba[i * 4U];
+      dst[0] = src[0];
+      dst[1] = src[1];
+      dst[2] = src[2];
+      dst[3] = 255U;
+    }
+    chrome_bases[slot] = std::move(texture);
+    chrome_ready[slot] = true;
+  }
   [[nodiscard]] const content::ChargenGender* gender() const {
     return gender_index >= 0 && gender_index < static_cast<int>(data.genders.size())
                ? &data.genders[static_cast<std::size_t>(gender_index)]
@@ -3625,8 +3660,33 @@ struct ChargenMenu::Impl {
     last_scale = scale > 0.0 ? scale : 1.0;
     Draw d(rgba, w, h, scale);
     if (include_preview && body_preview.valid()) {
-      // Full-body studio preview fills the dark left stage (1024x768 coords).
-      d.blit(body_preview, 10.0, 40.0, 340.0, 700.0);
+      // Live stage preview fills the flat left field up to the UI panel edge.
+      d.blit(body_preview, static_cast<double>(kChargenPreviewX),
+             static_cast<double>(kChargenPreviewY), static_cast<double>(kChargenPreviewWidth),
+             static_cast<double>(kChargenPreviewHeight));
+      const int base_index = static_cast<int>(screen);
+      if (base_index >= 0 && base_index < 5) {
+        ensure_chrome(base_index);
+        if (chrome_ready[static_cast<std::size_t>(base_index)] &&
+            bases[static_cast<std::size_t>(base_index)].width == 1024) {
+          const auto& mask = chrome_masks[static_cast<std::size_t>(base_index)];
+          const int bx0 = std::max(0, static_cast<int>(std::lround(kChargenPreviewX * scale)));
+          const int by0 = std::max(0, static_cast<int>(std::lround(kChargenPreviewY * scale)));
+          const int bx1 = std::min(w, static_cast<int>(std::lround(
+                                             (kChargenPreviewX + kChargenPreviewWidth) * scale)));
+          const int by1 = std::min(h, static_cast<int>(std::lround(
+                                             (kChargenPreviewY + kChargenPreviewHeight) * scale)));
+          for (int y = by0; y < by1; ++y) {
+            const int ly = std::clamp(static_cast<int>(std::floor((y + 0.5) / scale)), 0, 767);
+            for (int x = bx0; x < bx1; ++x) {
+              const int lx = std::clamp(static_cast<int>(std::floor((x + 0.5) / scale)), 0, 1023);
+              if (mask[static_cast<std::size_t>(ly * 1024 + lx)] != 0U) {
+                rgba[static_cast<std::size_t>(y * w + x) * 4U + 3U] = 0U;
+              }
+            }
+          }
+        }
+      }
     }
     draw_header(d);
     switch (screen) {
@@ -4005,6 +4065,15 @@ const render::Texture* ChargenMenu::base_texture(ChargenScreen screen) const {
     return nullptr;
   }
   return &impl_->bases[static_cast<std::size_t>(index)];
+}
+
+const render::Texture* ChargenMenu::chrome_texture(ChargenScreen screen) const {
+  const int index = static_cast<int>(screen);
+  if (index < 0 || index >= 5 || !impl_->base_ready[static_cast<std::size_t>(index)]) {
+    return nullptr;
+  }
+  impl_->ensure_chrome(index);
+  return &impl_->chrome_bases[static_cast<std::size_t>(index)];
 }
 
 void ChargenMenu::render_overlay(std::vector<std::uint8_t>& rgba, int width, int height,

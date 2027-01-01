@@ -173,20 +173,11 @@ int main(int argc, char** argv) {
   } catch (const std::exception&) {
   }
   std::string portrait_key;
-  std::vector<std::uint8_t> chargen_backdrop;
-  if (portrait_manager &&
-      !dao::viewer::build_chargen_backdrop(*portrait_manager, 340, 700, chargen_backdrop)) {
-    chargen_backdrop.clear();
-  }
-  if (std::getenv("DAO_CHARGEN_BACKDROP_DEBUG") != nullptr) {
-    std::fprintf(stderr, "chargen backdrop: %s (%zu bytes)\n",
-                 chargen_backdrop.empty() ? "none" : "ready", chargen_backdrop.size());
-  }
-  if (const char* dump_path = std::getenv("DAO_CHARGEN_BACKDROP_DUMP");
-      dump_path != nullptr && !chargen_backdrop.empty()) {
-    if (std::FILE* dump = std::fopen(dump_path, "wb"); dump != nullptr) {
-      std::fwrite(chargen_backdrop.data(), 1, chargen_backdrop.size(), dump);
-      std::fclose(dump);
+  dao::viewer::ChargenStage chargen_stage;
+  if (portrait_manager) {
+    std::string stage_error;
+    if (!chargen_stage.build(*portrait_manager, &stage_error)) {
+      std::fprintf(stderr, "chargen stage unavailable: %s\n", stage_error.c_str());
     }
   }
   const auto refresh_portrait = [&]() {
@@ -312,14 +303,23 @@ int main(int argc, char** argv) {
       }
       std::vector<std::uint8_t> preview;
       const auto preview_start = std::chrono::steady_clock::now();
-      double preview_yaw = -0.25;
+      double preview_orbit = 0.0;
       if (const char* yaw_env = std::getenv("DAO_CHARGEN_PREVIEW_YAW"); yaw_env != nullptr) {
-        preview_yaw = std::strtod(yaw_env, nullptr);
+        preview_orbit = std::strtod(yaw_env, nullptr);
       }
       const bool chargen_bust = menu.screen() == dao::ui::ChargenScreen::Appearance;
+      const int preview_width = dao::ui::kChargenPreviewWidth;
+      const int preview_height = dao::ui::kChargenPreviewHeight;
       const bool preview_ok =
-          dao::viewer::render_paperdoll(parts, 340, 700, preview, preview_yaw, chargen_bust,
-                                       chargen_bust ? 0.0 : 0.15);
+          chargen_stage.ready() &&
+          chargen_stage.render(parts, preview_width, preview_height, chargen_bust, preview_orbit,
+                               0.0, preview);
+      if (!preview_ok) {
+        if (!dao::viewer::render_paperdoll(parts, preview_width, preview_height, preview, -0.25,
+                                           chargen_bust, chargen_bust ? 0.0 : 0.15)) {
+          preview.clear();
+        }
+      }
       const double preview_ms =
           std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() -
                                                     preview_start)
@@ -328,11 +328,8 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "chargen preview: %.2f ms (%zu bytes)\n", preview_ms,
                      preview.size());
       }
-      if (preview_ok && !chargen_backdrop.empty()) {
-        dao::viewer::composite_chargen_preview(preview, chargen_backdrop, 340, 700);
-      }
-      if (preview_ok) {
-        menu.set_preview(std::move(preview), 340, 700);
+      if (!preview.empty()) {
+        menu.set_preview(std::move(preview), preview_width, preview_height);
       } else {
         menu.set_preview({}, 0, 0);
       }
@@ -393,6 +390,17 @@ int main(int argc, char** argv) {
   std::printf("after bg: class=%d background=%d next=%d\n", menu.selected_class(),
               menu.selected_background(), menu.next_enabled());
   shot("race_selected");
+  if (std::getenv("DAO_CHARGEN_DWARF_PROBE") != nullptr) {
+    menu.click(525.0 + 2 * 79.0 + 28.0, 216.0 + 28.0);  // Dwarf
+    menu.click(525.0 + 28.0, 319.0 + 28.0);             // Warrior
+    menu.click(525.0 + 28.0, 422.0 + 28.0);             // Dwarf Noble
+    std::printf("dwarf probe race=%d class=%d bg=%d\n", menu.selected_race(),
+                menu.selected_class(), menu.selected_background());
+    shot("race_dwarf_probe");
+    menu.click(525.0 + 28.0, 216.0 + 28.0);  // restore Human
+    menu.click(525.0 + 28.0, 319.0 + 28.0);  // Warrior
+    menu.click(525.0 + 79.0 + 28.0, 422.0 + 28.0);  // Human Noble
+  }
 
   menu.click(779, 735);
   std::printf("screen=%d name=%s\n", static_cast<int>(menu.screen()), menu.character_name().c_str());

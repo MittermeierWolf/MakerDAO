@@ -2500,15 +2500,16 @@ int main(int argc, char** argv) {
   std::optional<dao::viewer::PlayerBody> chargen_body;
   std::vector<dao::viewer::ChargenPreviewWeapon> chargen_weapons;
   std::unique_ptr<dao::viewer::MaterialCache> chargen_materials;
-  std::vector<std::uint8_t> chargen_backdrop;
-  bool chargen_backdrop_ready = false;
-  double chargen_preview_yaw = -0.25;
+  std::unique_ptr<dao::viewer::ChargenStage> chargen_stage;
+  bool chargen_stage_tried = false;
+  double chargen_preview_yaw = 0.0;
+  double chargen_fx_time = 0.0;
   bool chargen_preview_dragging = false;
   double chargen_drag_last_x = 0.0;
   bool chargen_preview_preloaded = false;
   dao::render::Texture chargen_preview_texture;
-  chargen_preview_texture.width = 340;
-  chargen_preview_texture.height = 700;
+  chargen_preview_texture.width = dao::ui::kChargenPreviewWidth;
+  chargen_preview_texture.height = dao::ui::kChargenPreviewHeight;
   chargen_preview_texture.mipmaps = false;
   const auto update_chargen_preview = [&](double dt) {
     if (!chargen_body.has_value() || !chargen_body->active) {
@@ -2517,6 +2518,7 @@ int main(int argc, char** argv) {
     if (chargen_body->idle_clip.has_value()) {
       chargen_body->advance_animation(dt, false, false);
     }
+    chargen_fx_time += dt;
     std::vector<dao::viewer::PaperdollPart> parts;
     dao::viewer::PaperdollPart body_part;
     body_part.meshes = &chargen_body->live;
@@ -2545,23 +2547,32 @@ int main(int argc, char** argv) {
     }
     std::vector<std::uint8_t> preview;
     const bool chargen_bust = chargen_menu.screen() == dao::ui::ChargenScreen::Appearance;
-    if (!dao::viewer::render_paperdoll(parts, 340, 700, preview, chargen_preview_yaw, chargen_bust,
-                                       chargen_bust ? 0.0 : 0.15)) {
-      return false;
-    }
-    if (!chargen_backdrop_ready && chargen_portrait_manager) {
-      chargen_backdrop_ready = dao::viewer::build_chargen_backdrop(
-          *chargen_portrait_manager, 340, 700, chargen_backdrop);
-      if (!chargen_backdrop_ready) {
-        chargen_backdrop.clear();
+    if (!chargen_stage && !chargen_stage_tried && chargen_portrait_manager) {
+      chargen_stage_tried = true;
+      auto stage = std::make_unique<dao::viewer::ChargenStage>();
+      std::string stage_error;
+      if (stage->build(*chargen_portrait_manager, &stage_error)) {
+        chargen_stage = std::move(stage);
+      } else {
+        std::fprintf(stderr, "chargen stage unavailable: %s\n", stage_error.c_str());
       }
     }
-    if (!chargen_backdrop.empty()) {
-      dao::viewer::composite_chargen_preview(preview, chargen_backdrop, 340, 700);
+    bool preview_ok = false;
+    if (chargen_stage && chargen_stage->ready()) {
+      preview_ok = chargen_stage->render(parts, dao::ui::kChargenPreviewWidth,
+                                         dao::ui::kChargenPreviewHeight, chargen_bust,
+                                         chargen_preview_yaw, chargen_fx_time, preview);
+    } else {
+      preview_ok = dao::viewer::render_paperdoll(
+          parts, dao::ui::kChargenPreviewWidth, dao::ui::kChargenPreviewHeight, preview, -0.25,
+          chargen_bust, chargen_bust ? 0.0 : 0.15);
+    }
+    if (!preview_ok) {
+      return false;
     }
     if (use_vulkan_menu && menu_overlay.ready()) {
-      chargen_preview_texture.width = 340;
-      chargen_preview_texture.height = 700;
+      chargen_preview_texture.width = dao::ui::kChargenPreviewWidth;
+      chargen_preview_texture.height = dao::ui::kChargenPreviewHeight;
       chargen_preview_texture.mipmaps = false;
       chargen_preview_texture.rgba = std::move(preview);
       ++chargen_preview_texture.revision;
@@ -2570,7 +2581,8 @@ int main(int argc, char** argv) {
         chargen_preview_preloaded = true;
       }
     } else {
-      chargen_menu.set_preview(std::move(preview), 340, 700);
+      chargen_menu.set_preview(std::move(preview), dao::ui::kChargenPreviewWidth,
+                               dao::ui::kChargenPreviewHeight);
     }
     return true;
   };
@@ -2722,10 +2734,10 @@ int main(int argc, char** argv) {
     };
     add_stage_quad(chargen_menu.base_texture(chargen_menu.screen()));
     if (!chargen_preview_texture.rgba.empty()) {
-      const double x0 = stage_scale * 10.0;
-      const double y0 = stage_scale * 40.0;
-      const double x1 = stage_scale * 350.0;
-      const double y1 = stage_scale * 740.0;
+      const double x0 = stage_scale * dao::ui::kChargenPreviewX;
+      const double y0 = stage_scale * dao::ui::kChargenPreviewY;
+      const double x1 = stage_scale * (dao::ui::kChargenPreviewX + dao::ui::kChargenPreviewWidth);
+      const double y1 = stage_scale * (dao::ui::kChargenPreviewY + dao::ui::kChargenPreviewHeight);
       dao::ui::DisplayQuad quad;
       quad.texture = &chargen_preview_texture;
       quad.corners[0][0] = static_cast<float>(stage_x + x0);
@@ -2741,6 +2753,12 @@ int main(int argc, char** argv) {
       quad.tint[2] = 1.0F;
       quad.alpha = 1.0F;
       chargen_quads.push_back(quad);
+      // Baked UI chrome (title ornament, panel caps/borders) composited over
+      // the live stage: transparent where the base layer is flat background.
+      if (const auto* chrome = chargen_menu.chrome_texture(chargen_menu.screen());
+          chrome != nullptr) {
+        add_stage_quad(chrome);
+      }
     }
     const std::size_t layer_bytes = static_cast<std::size_t>(stage_w) * stage_h * 4;
     if (!chargen_overlay_cache.valid || chargen_overlay_cache.width != stage_w ||

@@ -2,6 +2,167 @@
 
 namespace dao::viewer {
 
+// Draw all `fxe_*` effect emitters (fire/dust/fog/sun-beam cards) for one frame.
+// Shared by the area viewer and the character-creation stage so both apply the
+// same particle curves, tint and additive/alpha blend rules.
+std::uint32_t draw_fx_cards(dao::render::Backend& backend,
+                                          const Mat4& view_projection,
+                                          const std::array<double, 3>& eye_render,
+                                          const std::array<double, 3>& target_render,
+                                          const std::vector<FxInstance>& fx_instances,
+                                          std::map<std::string, FxKind>& fx_kinds,
+                                          std::map<std::string, dao::render::Texture>& fx_textures,
+                                          double fx_time) {
+  const std::array<float, 3> fx_world_up{0.0F, 1.0F, 0.0F};
+  std::array<float, 3> camera_forward{0.0F, 0.0F, -1.0F};
+  {
+    const std::array<float, 3> direction{static_cast<float>(target_render[0] - eye_render[0]),
+                                         static_cast<float>(target_render[1] - eye_render[1]),
+                                         static_cast<float>(target_render[2] - eye_render[2])};
+    camera_forward = fx_normalise(direction);
+  }
+  std::array<float, 3> camera_right{
+      camera_forward[1] * fx_world_up[2] - camera_forward[2] * fx_world_up[1],
+      camera_forward[2] * fx_world_up[0] - camera_forward[0] * fx_world_up[2],
+      camera_forward[0] * fx_world_up[1] - camera_forward[1] * fx_world_up[0]};
+  camera_right = fx_normalise(camera_right);
+  if (std::abs(camera_right[0]) + std::abs(camera_right[1]) + std::abs(camera_right[2]) < 1e-4F) {
+    camera_right = {1.0F, 0.0F, 0.0F};
+  }
+  std::uint32_t fx_draws = 0;
+  const char* fx_filter = std::getenv("DAO_FX_FILTER");
+  const bool fx_disabled = std::getenv("DAO_NO_FX") != nullptr;
+  for (const auto& fx : fx_instances) {
+    if (fx_disabled) {
+      break;
+    }
+    if (fx_filter != nullptr && fx.source.find(fx_filter) == std::string::npos &&
+        fx.name.find(fx_filter) == std::string::npos &&
+        fx.kind.find(fx_filter) == std::string::npos) {
+      continue;
+    }
+    const auto kind_it = fx_kinds.find(fx.kind);
+    const auto texture_it = fx_textures.find(fx.kind);
+    if (kind_it == fx_kinds.end() || texture_it == fx_textures.end() ||
+        kind_it->second.frames.empty()) {
+      continue;
+    }
+    const auto& kind = kind_it->second;
+    const bool fog_cards = kind.blend == dao::render::Blend::Alpha;
+    const std::size_t frame_count = kind.frames.size();
+    for (int particle = 0; particle < fx.particle_count; ++particle) {
+      const auto random = [&](std::uint32_t salt) {
+        return fx_hash01(fx.seed + static_cast<std::uint32_t>(particle) * 2654435761U +
+                         salt * 2246822519U);
+      };
+      const float phase = random(1);
+      const float age = std::fmod(static_cast<float>(fx_time) / fx.lifetime + phase, 1.0F);
+      float scale_x = 1.0F;
+      float scale_y = 1.0F;
+      std::array<float, 4> color{1.0F, 1.0F, 1.0F, 1.0F};
+      fx_eval_curve_ext(fx, age, scale_x, scale_y, color);
+      if (color[3] <= 0.002F) {
+        continue;
+      }
+      // Spawn volume from the emitter (6286 radius, 6287 height along the
+      // local up axis); the FX model/emitter transform places it in world.
+      // Fog volumes have no explicit spawn volume (NaN): spread their
+      // cloud cards across a low disc so the result is ground-hugging
+      // layered mist instead of one stacked 2-D puff.
+      const float radius =
+          fog_cards ? 5.2F * std::sqrt(random(2)) : fx.spawn_radius * std::sqrt(random(2));
+      const float theta = random(3) * 6.28318530718F;
+      const std::array<float, 3> spawn{
+          radius * std::cos(theta), radius * std::sin(theta),
+          fog_cards ? random(4) * 0.35F : (random(4) - 0.5F) * fx.spawn_height};
+      const std::array<float, 3> local{fx.local_offset[0] + spawn[0], fx.local_offset[1] + spawn[1],
+                                       fx.local_offset[2] + spawn[2]};
+      const auto position = fx_transform_point(fx.world, local);
+      std::array<float, 3> right = camera_right;
+      std::array<float, 3> up = fx_world_up;
+      if (fx.oriented) {
+        const auto rotated_right = fx_rotate(fx.local_rotation, {1.0F, 0.0F, 0.0F});
+        const auto rotated_up = fx_rotate(fx.local_rotation, {0.0F, 0.0F, 1.0F});
+        right = fx_normalise(fx_transform_direction(fx.world, rotated_right));
+        up = fx_normalise(fx_transform_direction(fx.world, rotated_up));
+      }
+      // Curve 6041 is the Y/height scale and 6042 is the X/width scale:
+      // sun-beam cards are tall (6x) and narrow (1x) and the emitter
+      // rotation tilts them into diagonal shafts.
+      const float card_width = fx.base_width * scale_x * fx.scale;
+      const float card_height = fx.base_height * scale_y * fx.scale * (fog_cards ? 0.38F : 1.0F);
+      // Centred cards shift down by half their height; bottom-anchored
+      // lamps/fog keep the quad base on the emitter.
+      const float anchor_shift = (fx.bottom_anchor || fog_cards) ? 0.0F : -0.5F * card_height;
+      Mat4 billboard;
+      billboard.m[0] = right[0] * card_width;
+      billboard.m[1] = right[1] * card_width;
+      billboard.m[2] = right[2] * card_width;
+      billboard.m[4] = up[0] * card_height;
+      billboard.m[5] = up[1] * card_height;
+      billboard.m[6] = up[2] * card_height;
+      billboard.m[8] = camera_forward[0] * fx.scale;
+      billboard.m[9] = camera_forward[1] * fx.scale;
+      billboard.m[10] = camera_forward[2] * fx.scale;
+      billboard.m[12] = position[0] + up[0] * anchor_shift;
+      billboard.m[13] = position[1] + up[1] * anchor_shift;
+      billboard.m[14] = position[2] + up[2] * anchor_shift;
+      std::size_t frame_index = 0;
+      if (frame_count > 1) {
+        if (fx.fps > 0.0F) {
+          const auto tick = static_cast<long>(
+              std::floor((fx_time + static_cast<double>(phase) * fx.lifetime) * fx.fps));
+          frame_index = static_cast<std::size_t>((tick % static_cast<long>(frame_count)) +
+                                                 static_cast<long>(frame_count)) %
+                        frame_count;
+        } else {
+          frame_index =
+              static_cast<std::size_t>(random(5) * static_cast<float>(frame_count)) % frame_count;
+        }
+      }
+      dao::render::DrawItem item;
+      item.mesh = &kind.frames[frame_index];
+      item.texture = &texture_it->second;
+      item.lit = false;
+      // Sun-beam cards are authored with tinted streaks but the shader reads
+      // them as white light; use their luminance as the additive weight.
+      item.tint_luminance = fx.oriented && kind.blend == dao::render::Blend::Additive;
+      // Additive emitters stack dozens of cards per brazier in DAO's dense
+      // fire fixtures; full-strength RGB clips the whole hearth to white and
+      // loses flame structure. Scale point additive cards back so the hot core
+      // stays readable (oriented sun-beam cards keep full strength).
+      const char* fire_scale_env = std::getenv("DAO_FIRE_SCALE");
+      const float fire_scale = fire_scale_env != nullptr ? std::strtof(fire_scale_env, nullptr) : 0.35F;
+      const float additive_scale =
+          (kind.blend == dao::render::Blend::Additive && !fx.oriented) ? fire_scale : 1.0F;
+      const float intensity = color[3] * fx.brightness * additive_scale;
+      if (kind.blend == dao::render::Blend::Alpha) {
+        // Volumetric fog/cloud cards: RGB is the cloud colour (cooled
+        // slightly toward the ambient blue from the source texture), alpha
+        // comes from the texture mask times the emitter alpha curve.
+        item.tint[0] = color[0] * 0.82F;
+        item.tint[1] = color[1] * 0.92F;
+        item.tint[2] = color[2] * 1.18F;
+        item.tint[3] = 1.0F;
+        item.colour = dao::render::Color{
+            255, 255, 255, static_cast<std::uint8_t>(std::clamp(intensity * 255.0F, 0.0F, 255.0F))};
+      } else {
+        item.tint[0] = color[0] * intensity;
+        item.tint[1] = color[1] * intensity;
+        item.tint[2] = color[2] * intensity;
+        item.tint[3] = 1.0F;
+      }
+      item.blend = kind.blend;
+      item.transform = Mat4::multiply(view_projection, billboard);
+      item.normals = Mat4{};
+      item.debug_name = "fx";
+      backend.draw(item);
+      ++fx_draws;
+    }
+  }
+  return fx_draws;
+}
+
 void draw_area_scene(SceneDrawState& state, const dao::render::Mat4& view_projection,
                      const std::array<double, 3>& eye_render,
                      const std::array<double, 3>& target_render) {
@@ -330,153 +491,9 @@ void draw_area_scene(SceneDrawState& state, const dao::render::Mat4& view_projec
   const double fx_time =
       std::chrono::duration<double>(std::chrono::steady_clock::now() - fire_clock_start).count();
   lap(prof_hover_ms);
-  const std::array<float, 3> fx_world_up{0.0F, 1.0F, 0.0F};
-  std::array<float, 3> camera_forward{0.0F, 0.0F, -1.0F};
-  {
-    const std::array<float, 3> direction{static_cast<float>(target_render[0] - eye_render[0]),
-                                         static_cast<float>(target_render[1] - eye_render[1]),
-                                         static_cast<float>(target_render[2] - eye_render[2])};
-    camera_forward = fx_normalise(direction);
-  }
-  std::array<float, 3> camera_right{
-      camera_forward[1] * fx_world_up[2] - camera_forward[2] * fx_world_up[1],
-      camera_forward[2] * fx_world_up[0] - camera_forward[0] * fx_world_up[2],
-      camera_forward[0] * fx_world_up[1] - camera_forward[1] * fx_world_up[0]};
-  camera_right = fx_normalise(camera_right);
-  if (std::abs(camera_right[0]) + std::abs(camera_right[1]) + std::abs(camera_right[2]) < 1e-4F) {
-    camera_right = {1.0F, 0.0F, 0.0F};
-  }
-  std::uint32_t fx_draws = 0;
-  const char* fx_filter = std::getenv("DAO_FX_FILTER");
-  const bool fx_disabled = std::getenv("DAO_NO_FX") != nullptr;
-  for (const auto& fx : fx_instances) {
-    if (fx_disabled) {
-      break;
-    }
-    if (fx_filter != nullptr && fx.source.find(fx_filter) == std::string::npos &&
-        fx.name.find(fx_filter) == std::string::npos &&
-        fx.kind.find(fx_filter) == std::string::npos) {
-      continue;
-    }
-    const auto kind_it = fx_kinds.find(fx.kind);
-    const auto texture_it = fx_textures.find(fx.kind);
-    if (kind_it == fx_kinds.end() || texture_it == fx_textures.end() ||
-        kind_it->second.frames.empty()) {
-      continue;
-    }
-    const auto& kind = kind_it->second;
-    const bool fog_cards = kind.blend == dao::render::Blend::Alpha;
-    const std::size_t frame_count = kind.frames.size();
-    for (int particle = 0; particle < fx.particle_count; ++particle) {
-      const auto random = [&](std::uint32_t salt) {
-        return fx_hash01(fx.seed + static_cast<std::uint32_t>(particle) * 2654435761U +
-                         salt * 2246822519U);
-      };
-      const float phase = random(1);
-      const float age = std::fmod(static_cast<float>(fx_time) / fx.lifetime + phase, 1.0F);
-      float scale_x = 1.0F;
-      float scale_y = 1.0F;
-      std::array<float, 4> color{1.0F, 1.0F, 1.0F, 1.0F};
-      fx_eval_curve_ext(fx, age, scale_x, scale_y, color);
-      if (color[3] <= 0.002F) {
-        continue;
-      }
-      // Spawn volume from the emitter (6286 radius, 6287 height along the
-      // local up axis); the FX model/emitter transform places it in world.
-      // Fog volumes have no explicit spawn volume (NaN): spread their
-      // cloud cards across a low disc so the result is ground-hugging
-      // layered mist instead of one stacked 2-D puff.
-      const float radius =
-          fog_cards ? 5.2F * std::sqrt(random(2)) : fx.spawn_radius * std::sqrt(random(2));
-      const float theta = random(3) * 6.28318530718F;
-      const std::array<float, 3> spawn{
-          radius * std::cos(theta), radius * std::sin(theta),
-          fog_cards ? random(4) * 0.35F : (random(4) - 0.5F) * fx.spawn_height};
-      const std::array<float, 3> local{fx.local_offset[0] + spawn[0], fx.local_offset[1] + spawn[1],
-                                       fx.local_offset[2] + spawn[2]};
-      const auto position = fx_transform_point(fx.world, local);
-      std::array<float, 3> right = camera_right;
-      std::array<float, 3> up = fx_world_up;
-      if (fx.oriented) {
-        const auto rotated_right = fx_rotate(fx.local_rotation, {1.0F, 0.0F, 0.0F});
-        const auto rotated_up = fx_rotate(fx.local_rotation, {0.0F, 0.0F, 1.0F});
-        right = fx_normalise(fx_transform_direction(fx.world, rotated_right));
-        up = fx_normalise(fx_transform_direction(fx.world, rotated_up));
-      }
-      // Curve 6041 is the Y/height scale and 6042 is the X/width scale:
-      // sun-beam cards are tall (6x) and narrow (1x) and the emitter
-      // rotation tilts them into diagonal shafts.
-      const float card_width = fx.base_width * scale_x * fx.scale;
-      const float card_height = fx.base_height * scale_y * fx.scale * (fog_cards ? 0.38F : 1.0F);
-      // Centred cards shift down by half their height; bottom-anchored
-      // lamps/fog keep the quad base on the emitter.
-      const float anchor_shift = (fx.bottom_anchor || fog_cards) ? 0.0F : -0.5F * card_height;
-      Mat4 billboard;
-      billboard.m[0] = right[0] * card_width;
-      billboard.m[1] = right[1] * card_width;
-      billboard.m[2] = right[2] * card_width;
-      billboard.m[4] = up[0] * card_height;
-      billboard.m[5] = up[1] * card_height;
-      billboard.m[6] = up[2] * card_height;
-      billboard.m[8] = camera_forward[0] * fx.scale;
-      billboard.m[9] = camera_forward[1] * fx.scale;
-      billboard.m[10] = camera_forward[2] * fx.scale;
-      billboard.m[12] = position[0] + up[0] * anchor_shift;
-      billboard.m[13] = position[1] + up[1] * anchor_shift;
-      billboard.m[14] = position[2] + up[2] * anchor_shift;
-      std::size_t frame_index = 0;
-      if (frame_count > 1) {
-        if (fx.fps > 0.0F) {
-          const auto tick = static_cast<long>(
-              std::floor((fx_time + static_cast<double>(phase) * fx.lifetime) * fx.fps));
-          frame_index = static_cast<std::size_t>((tick % static_cast<long>(frame_count)) +
-                                                 static_cast<long>(frame_count)) %
-                        frame_count;
-        } else {
-          frame_index =
-              static_cast<std::size_t>(random(5) * static_cast<float>(frame_count)) % frame_count;
-        }
-      }
-      dao::render::DrawItem item;
-      item.mesh = &kind.frames[frame_index];
-      item.texture = &texture_it->second;
-      item.lit = false;
-      // Sun-beam cards are authored with tinted streaks but the shader reads
-      // them as white light; use their luminance as the additive weight.
-      item.tint_luminance = fx.oriented && kind.blend == dao::render::Blend::Additive;
-      // Additive emitters stack dozens of cards per brazier in DAO's dense
-      // fire fixtures; full-strength RGB clips the whole hearth to white and
-      // loses flame structure. Scale point additive cards back so the hot core
-      // stays readable (oriented sun-beam cards keep full strength).
-      const char* fire_scale_env = std::getenv("DAO_FIRE_SCALE");
-      const float fire_scale = fire_scale_env != nullptr ? std::strtof(fire_scale_env, nullptr) : 0.35F;
-      const float additive_scale =
-          (kind.blend == dao::render::Blend::Additive && !fx.oriented) ? fire_scale : 1.0F;
-      const float intensity = color[3] * fx.brightness * additive_scale;
-      if (kind.blend == dao::render::Blend::Alpha) {
-        // Volumetric fog/cloud cards: RGB is the cloud colour (cooled
-        // slightly toward the ambient blue from the source texture), alpha
-        // comes from the texture mask times the emitter alpha curve.
-        item.tint[0] = color[0] * 0.82F;
-        item.tint[1] = color[1] * 0.92F;
-        item.tint[2] = color[2] * 1.18F;
-        item.tint[3] = 1.0F;
-        item.colour = dao::render::Color{
-            255, 255, 255, static_cast<std::uint8_t>(std::clamp(intensity * 255.0F, 0.0F, 255.0F))};
-      } else {
-        item.tint[0] = color[0] * intensity;
-        item.tint[1] = color[1] * intensity;
-        item.tint[2] = color[2] * intensity;
-        item.tint[3] = 1.0F;
-      }
-      item.blend = kind.blend;
-      item.transform = Mat4::multiply(view_projection, billboard);
-      item.normals = Mat4{};
-      item.debug_name = "fx";
-      backend.draw(item);
-      ++fx_draws;
-    }
-  }
+  const std::uint32_t fx_draws =
+      draw_fx_cards(backend, view_projection, eye_render, target_render, fx_instances,
+                    fx_kinds, fx_textures, fx_time);
   if (std::getenv("DAO_DRAW_PROFILE") != nullptr) {
     ++prof_frames;
     if (prof_frames % 120 == 0) {

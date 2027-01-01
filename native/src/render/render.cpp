@@ -712,7 +712,25 @@ std::unique_ptr<Backend> create_vulkan_backend(const WindowTarget*) { return nul
 bool vulkan_available() { return false; }
 #endif
 
-Surface SoftwareBackend::resolve() {
+void SoftwareBackend::flush() { render_pending(); }
+
+void SoftwareBackend::save_state(std::vector<std::uint8_t>& out_color,
+                                std::vector<float>& out_depth) const {
+  out_color = color_;
+  out_depth = depth_;
+}
+
+bool SoftwareBackend::restore_state(const std::vector<std::uint8_t>& in_color,
+                                    const std::vector<float>& in_depth) {
+  if (in_color.size() != color_.size() || in_depth.size() != depth_.size()) {
+    return false;
+  }
+  color_ = in_color;
+  depth_ = in_depth;
+  return true;
+}
+
+void SoftwareBackend::render_pending() {
   // Rasterise the queued draws in horizontal bands, one thread per band. Every
   // band owns whole scanlines, so the image is identical to the serial order
   // while modern cores actually get used.
@@ -826,6 +844,10 @@ Surface SoftwareBackend::resolve() {
             .count();
     std::fprintf(stderr, "software raster %.2f ms\n", elapsed);
   }
+}
+
+Surface SoftwareBackend::resolve() {
+  render_pending();
   Surface surface;
   surface.width = width_;
   surface.height = height_;

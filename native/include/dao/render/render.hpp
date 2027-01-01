@@ -258,6 +258,13 @@ class SoftwareBackend final : public Backend {
     backdrop_blur_px_ = radius_px > 0.0F ? radius_px : 0.0F;
   }
   [[nodiscard]] Surface resolve() override;
+  /// Rasterise everything queued so far into the persistent colour/depth
+  /// buffers without returning the surface (used to snapshot a static layer).
+  void flush();
+  /// Copy the current colour/depth buffers out/in (same width/height only).
+  void save_state(std::vector<std::uint8_t>& out_color, std::vector<float>& out_depth) const;
+  bool restore_state(const std::vector<std::uint8_t>& in_color,
+                     const std::vector<float>& in_depth);
 
   /// Rasteriser counters, useful when a frame comes out empty.
   struct Stats {
@@ -269,6 +276,7 @@ class SoftwareBackend final : public Backend {
   [[nodiscard]] const char* name() const noexcept override { return "software"; }
 
  private:
+  void render_pending();
   struct RasterVertex {
     float x = 0.0F;  ///< clip-space x
     float y = 0.0F;  ///< clip-space y

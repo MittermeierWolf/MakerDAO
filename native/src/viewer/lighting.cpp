@@ -213,10 +213,13 @@ dao::render::WorldLighting level_lighting_for_room(int room_id) {
   for (int index = 0; index < count; ++index) {
     const auto& source = *candidates[static_cast<std::size_t>(index)];
     auto& destination = lighting.lights[static_cast<std::size_t>(index)];
-    // Area z-up -> renderer Y-up.
+    // Lights and room vertices are both already in render space (Y-up):
+    // room_assembly transformed each `_ll` light with y_up_to_z_up() before
+    // storing it. Swapping Y/Z here again put the stage/room lights behind
+    // the camera and left the room lit only by its tiny nalt ambient.
     destination.position[0] = source.position[0];
-    destination.position[1] = source.position[2];
-    destination.position[2] = -source.position[1];
+    destination.position[1] = source.position[1];
+    destination.position[2] = source.position[2];
     destination.reach = source.reach;
     for (std::size_t component = 0; component < 4; ++component) {
       destination.colour[component] = source.colour[component];

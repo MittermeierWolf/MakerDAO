@@ -1,5 +1,10 @@
 # Phase 167 — Real `char_stage` stone-chamber backdrop for the chargen preview
 
+> Superseded by phase 171 (`docs/native/phase-171-chargen-live-stage.md`): the
+> baked backdrop plate and the separate studio character render were replaced by
+> a single live `ChargenStage` frame (room + character + shadow + haze under the
+> retail camera/lighting). Kept as the historical record of the baked plate.
+
 ## What changed
 
 - Added `viewer/chargen_backdrop.hpp/.cpp`:
