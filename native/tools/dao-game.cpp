@@ -2544,6 +2544,8 @@ int main(int argc, char** argv) {
     }
     const int race = chargen_menu.selected_race();
     const int gender = chargen_menu.selected_gender();
+    const int class_id = chargen_menu.selected_class();
+    const int background_id = chargen_menu.selected_background();
     const std::string preset = chargen_menu.appearance_preset_name();
     const auto& portrait_settings = chargen_menu.portrait_settings();
     const auto hair_sliders = chargen_menu.appearance_hair_sliders();
@@ -2555,12 +2557,11 @@ int main(int argc, char** argv) {
     const auto neck_settings = chargen_menu.appearance_neck_settings();
     const auto& chargen_data = chargen_menu.data();
     const auto morph_overrides = dao::tools::chargen_morph_overrides(
-        chargen_data, race, gender, chargen_menu.selected_background(), hair_sliders,
-        skin_settings, eyes_settings, nose_settings, mouth_settings, jaw_settings,
-        neck_settings);
+        chargen_data, race, gender, background_id, hair_sliders, skin_settings,
+        eyes_settings, nose_settings, mouth_settings, jaw_settings, neck_settings);
     char body_key_buffer[256];
-    std::snprintf(body_key_buffer, sizeof(body_key_buffer), "%d:%d:%s", race, gender,
-                  preset.c_str());
+    std::snprintf(body_key_buffer, sizeof(body_key_buffer), "%d:%d:%d:%d:%s", race, gender,
+                  class_id, background_id, preset.c_str());
     const std::string body_key = std::string(body_key_buffer) + "|" +
                                  dao::tools::head_morph_overrides_spec(morph_overrides);
     char portrait_key_buffer[256];
@@ -2583,11 +2584,13 @@ int main(int argc, char** argv) {
     const bool has_morph_overrides = dao::tools::has_any_overrides(morph_overrides);
     bool built = chargen_body.has_value();
     if (body_changed) {
+      const std::string outfit_template = dao::content::chargen_outfit_template(
+          *chargen_portrait_manager, race, class_id, background_id);
       dao::viewer::PlayerBody body;
       built = dao::viewer::build_player_body(
           body, *chargen_portrait_manager, *chargen_portrait_appearances,
           *chargen_portrait_tables, player_template, error, preset,
-          has_morph_overrides ? &morph_overrides : nullptr);
+          has_morph_overrides ? &morph_overrides : nullptr, nullptr, outfit_template);
       if (built) {
         dao::viewer::load_player_idle_clip(*chargen_portrait_manager, body);
         if (body.has_skeleton && body.idle_clip.has_value()) {

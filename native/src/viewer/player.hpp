@@ -516,7 +516,8 @@ bool build_player_body(PlayerBody& body, const ResourceManager& manager,
                        std::string_view template_name, std::string& error,
                        std::string_view head_morph_override = {},
                        const HeadMorphOverrides* morph_overrides = nullptr,
-                       const HeadMorph* saved_morph = nullptr);
+                       const HeadMorph* saved_morph = nullptr,
+                       std::string_view equipment_template = {});
 
 /// Load the shared humanoid standing idle clip (``mh_m.p.ani``) into a player
 /// body built for a menu preview; returns true when the clip is available.

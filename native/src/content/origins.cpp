@@ -216,6 +216,31 @@ constexpr std::uint32_t kMaxGdaElements = 1'000'000;
   return *best;
 }
 
+[[nodiscard]] std::string chargen_outfit_template(const ResourceManager& manager, int race,
+                                                  int class_id, int background) {
+  if (race < 1 || race > 3 || class_id < 1 || class_id > 3 || background < 1 ||
+      background > 5) {
+    return {};
+  }
+  const int wanted = race * 1000 + class_id * 100 + background;
+  std::vector<BackgroundRow> rows;
+  try {
+    rows = read_background_defaults(manager);
+  } catch (const std::exception&) {
+    return {};
+  }
+  for (const auto& row : rows) {
+    if (row.id != wanted || row.default_template.empty()) {
+      continue;
+    }
+    if (manager.resolve(row.default_template).missing()) {
+      return {};
+    }
+    return row.default_template;
+  }
+  return {};
+}
+
 [[nodiscard]] std::uint32_t background_name_strref(const BackgroundNameRow& row, int race) {
   switch (race) {
     case 1:

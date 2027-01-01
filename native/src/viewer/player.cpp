@@ -12,7 +12,8 @@ bool build_player_body(PlayerBody& body, const ResourceManager& manager,
                        std::string_view template_name, std::string& error,
                        std::string_view head_morph_override,
                        const HeadMorphOverrides* morph_overrides,
-                       const HeadMorph* saved_morph) {
+                       const HeadMorph* saved_morph,
+                       std::string_view equipment_template) {
   std::string entry(template_name);
   if (entry.find('.') == std::string::npos) {
     entry += ".utc";
@@ -84,10 +85,33 @@ bool build_player_body(PlayerBody& body, const ResourceManager& manager,
   if (saved_morph != nullptr && !saved_morph->meshes.empty()) {
     morph = *saved_morph;
   }
+  // Optional outfit source (chargen ``default_*.utc`` preload templates): use its
+  // Equip_ItemList armor/clothing pieces while keeping the selected race/gender
+  // body, head and skin from the main template.
+  dao::gff3::GFF3File equipment_document;
+  const dao::gff3::GFF3File* equipment_source = &document;
+  if (!equipment_template.empty()) {
+    std::string equipment_entry(equipment_template);
+    if (equipment_entry.find('.') == std::string::npos) {
+      equipment_entry += ".utc";
+    }
+    const auto equipment_resolution = manager.resolve(equipment_entry);
+    if (!equipment_resolution.missing()) {
+      try {
+        equipment_document = dao::gff3::parse_gff3(manager.read_resolution(equipment_resolution),
+                                                   equipment_resolution.winner->name);
+        if (equipment_document.root) {
+          equipment_source = &equipment_document;
+        }
+      } catch (const std::exception&) {
+        // Fall back to the main template's own equipment.
+      }
+    }
+  }
   std::vector<std::string> meshes = appearance->mesh_names();
   bool wears_helmet = false;
   if (appearance->model.empty()) {
-    const auto parts = dao::world::assemble_body(document, *appearance,
+    const auto parts = dao::world::assemble_body(*equipment_source, *appearance,
                                                 dao::world::gender_code(*document.root),
                                                 manager, tables);
     meshes.clear();

@@ -1044,6 +1044,20 @@ intact face and visible brow/eye/head expression change; new shot
 `docs/native/phase-164-chargen-portrait-expression.md` and
 `docs/reverse-engineering/phase-164-portrait-expression.md`.
 
+## Phase 165 — Chargen preview origin/class outfits
+
+`chargen_outfit_template(manager, race, class, background)` resolves the exact
+`background_defaults.gda` `default_*.utc` row (e.g. human noble warrior
+`default_hm_noble.utc`, rogue `default_hm_noble_r.utc`, human/elf mage
+`default_mage.utc`). `build_player_body` takes an optional equipment template
+whose `Equip_ItemList` supplies armor/clothing parts while the selected
+placeholder UTC still supplies race/gender/head/skin. `dao-game`/`dao-chargen-shot`
+include class/background in the body key and pass the outfit template. Verified
+with env probes: noble warrior ornate `rlr` armor, human mage full apprentice
+robe (39,003 lit px), human rogue leather (27,748), female rogue leather
+(29,574), all complete bodies and no misplaced weapons. ctest 56/56, pytest
+529/20 skipped. Details in `docs/native/phase-165-chargen-outfit-templates.md`.
+
 ## Next Move
 
 1. Real combat follow-up (phases 94/95 targeting, hover glow, 1-point contact,

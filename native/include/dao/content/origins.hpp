@@ -66,6 +66,14 @@ struct BackgroundNameRow {
 [[nodiscard]] std::optional<BackgroundRow> choose_background_row(
     std::span<const BackgroundRow> rows, int race, int background);
 
+/// Exact ``background_defaults.gda`` default template for one race/class/background
+/// (e.g. human noble rogue -> ``default_hm_noble_r.utc``, human/elf mage ->
+/// ``default_mage.utc``). Used as the chargen preview's outfit source while the
+/// selected race/gender body comes from the placeholder template. Returns an
+/// empty string when the combination has no row or the resource is missing.
+[[nodiscard]] std::string chargen_outfit_template(const ResourceManager& manager, int race,
+                                                  int class_id, int background);
+
 /// Name strref for one race, or zero when the table leaves that race empty.
 [[nodiscard]] std::uint32_t background_name_strref(const BackgroundNameRow& row, int race);
 

@@ -177,6 +177,8 @@ int main(int argc, char** argv) {
     }
     const int race = menu.selected_race();
     const int gender = menu.selected_gender();
+    const int class_id = menu.selected_class();
+    const int background_id = menu.selected_background();
     const std::string preset = menu.appearance_preset_name();
     const auto& portrait_settings = menu.portrait_settings();
     const auto hair_sliders = menu.appearance_hair_sliders();
@@ -188,11 +190,12 @@ int main(int argc, char** argv) {
     const auto neck_settings = menu.appearance_neck_settings();
     const auto& chargen_data = menu.data();
     const auto morph_overrides = dao::tools::chargen_morph_overrides(
-        chargen_data, race, gender, menu.selected_background(), hair_sliders, skin_settings,
+        chargen_data, race, gender, background_id, hair_sliders, skin_settings,
         eyes_settings, nose_settings, mouth_settings, jaw_settings, neck_settings);
     char portrait_key_buffer[256];
     std::snprintf(portrait_key_buffer, sizeof(portrait_key_buffer),
-                  "%d:%d:%s:%.4f:%.4f:%.4f:%.4f:%.4f:%d:%.4f", race, gender, preset.c_str(),
+                  "%d:%d:%d:%d:%s:%.4f:%.4f:%.4f:%.4f:%.4f:%d:%.4f", race, gender, class_id,
+                  background_id, preset.c_str(),
                   portrait_settings.pitch, portrait_settings.yaw,
                   portrait_settings.distance, portrait_settings.horizontal,
                   portrait_settings.vertical, portrait_settings.background,
@@ -208,10 +211,16 @@ int main(int argc, char** argv) {
     dao::viewer::PlayerBody body;
     std::string error;
     const bool has_morph_overrides = dao::tools::has_any_overrides(morph_overrides);
+    const std::string outfit_template = dao::content::chargen_outfit_template(
+        *portrait_manager, race, class_id, background_id);
+    if (std::getenv("DAO_CHARGEN_OUTFIT_DEBUG") != nullptr) {
+      std::printf("preview outfit: race=%d class=%d bg=%d template=%s\n", race, class_id,
+                  background_id, outfit_template.c_str());
+    }
     if (dao::viewer::build_player_body(
             body, *portrait_manager, *portrait_appearances, *portrait_tables,
             std::string("player_placeholder_") + race_token + "_" + gender_token, error, preset,
-            has_morph_overrides ? &morph_overrides : nullptr)) {
+            has_morph_overrides ? &morph_overrides : nullptr, nullptr, outfit_template)) {
       dao::viewer::load_player_idle_clip(*portrait_manager, body);
       if (body.has_skeleton && body.idle_clip.has_value()) {
         body.advance_animation(0.0, false, false);
@@ -311,6 +320,21 @@ int main(int argc, char** argv) {
     shot("race_female_dwarf_probe");
     menu.click(525.0 + 28.0, 216.0 + 28.0);  // Human
     menu.click(553.0, 141.0);  // restore Male
+  }
+  if (std::getenv("DAO_CHARGEN_OUTFIT_PROBE") != nullptr) {
+    menu.click(525 + 79 + 28, 319 + 28);  // Mage class
+    menu.click(525 + 28, 422 + 28);       // first background (Magi for human)
+    std::printf("outfit probe mage: class=%d bg=%d\n", menu.selected_class(),
+                menu.selected_background());
+    shot("outfit_probe_mage");
+    menu.click(525 + 2 * 79 + 28, 319 + 28);  // Rogue class
+    menu.click(525 + 79 + 28, 422 + 28);      // Noble background
+    std::printf("outfit probe rogue: class=%d bg=%d\n", menu.selected_class(),
+                menu.selected_background());
+    shot("outfit_probe_rogue");
+    menu.click(632.0, 141.0);                 // Female
+    shot("outfit_probe_rogue_female");
+    menu.click(553.0, 141.0);                 // restore Male
   }
   // Choose Warrior (row 2, col 0) then Human Noble (row 3, index of Noble).
   menu.click(525 + 28, 319 + 28);
