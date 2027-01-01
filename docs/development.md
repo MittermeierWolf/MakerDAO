@@ -416,3 +416,6 @@ around the vertical axis. Portrait settings still drive the circular 128px
 portrait separately. `dao-chargen-shot` supports `DAO_CHARGEN_PREVIEW_YAW` and
 `DAO_CHARGEN_PREVIEW_TIME` for deterministic rotated/posed captures, and
 `DAO_CHARGEN_TIMING=1` logs preview render milliseconds.
+
+`DAO_CHARGEN_FEMALE_PROBE=1` in `dao-chargen-shot` captures the female
+human/elf/dwarf race-select previews before restoring the default male flow.

@@ -1016,6 +1016,19 @@ between preview times 0.35 and 0.7, ~4.8 ms per 340x700 render, ctest 56/56,
 pytest 529/20 skipped. Details in
 `docs/native/phase-162-chargen-live-animated-preview.md`.
 
+## Phase 163 — Fix missing female body in chargen preview
+
+`render_paperdoll` forced `alpha_test=true` on every part; female light armor
+`PF_ARM_LGTa` (`Character.mat`) has an all-zero-alpha diffuse atlas despite being
+opaque, so the software preview discarded the whole torso/arms mesh while
+Vulkan gameplay/cutscenes (preserving material alpha_test=false) rendered it
+normally. Fix: preserve `source.alpha_test` in `render_paperdoll` (hair
+`HairAlpha.mat` and eyelashes still test). Verified with new env-gated
+`DAO_CHARGEN_FEMALE_PROBE=1` shots: female human/elf/dwarf all render complete
+bodies (lit preview pixels 29,674 / 30,260 / 41,150; vision-intact torso, arms,
+hips, legs, boots), male default unchanged; ctest 56/56, pytest 529/20 skipped.
+Details in `docs/native/phase-163-female-chargen-preview-fix.md`.
+
 ## Next Move
 
 1. Real combat follow-up (phases 94/95 targeting, hover glow, 1-point contact,

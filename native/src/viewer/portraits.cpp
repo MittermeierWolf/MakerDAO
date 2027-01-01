@@ -414,7 +414,10 @@ bool render_paperdoll(const std::vector<PaperdollPart>& parts, int width, int he
       item.palette_size = part.palette != nullptr ? static_cast<int>(part.palette->size()) : 0;
       item.depth_test = true;
       item.blend = dao::render::Blend::Opaque;
-      item.alpha_test = true;
+      // Preserve the material-driven alpha-test flag: opaque clothing atlases
+      // (e.g. female PF_ARM_LGTa) can carry an all-zero DDS alpha channel and
+      // must not be discarded. Hair (HairAlpha.mat) and eyelashes still alpha-test.
+      item.alpha_test = (*part.items)[index].alpha_test;
       item.world = Mat4{};
       item.world_lit = true;
       item.lighting = studio;

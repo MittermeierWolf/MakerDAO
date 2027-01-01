@@ -291,6 +291,18 @@ int main(int argc, char** argv) {
   };
 
   shot("race_initial");
+  if (std::getenv("DAO_CHARGEN_FEMALE_PROBE") != nullptr) {
+    menu.click(632.0, 141.0);  // gender row 0, col 1 (Female)
+    std::printf("female probe gender=%d race=%d\n", menu.selected_gender(),
+                menu.selected_race());
+    shot("race_female_probe");
+    menu.click(525.0 + 79.0 + 28.0, 216.0 + 28.0);  // Elf
+    shot("race_female_elf_probe");
+    menu.click(525.0 + 2 * 79.0 + 28.0, 216.0 + 28.0);  // Dwarf
+    shot("race_female_dwarf_probe");
+    menu.click(525.0 + 28.0, 216.0 + 28.0);  // Human
+    menu.click(553.0, 141.0);  // restore Male
+  }
   // Choose Warrior (row 2, col 0) then Human Noble (row 3, index of Noble).
   menu.click(525 + 28, 319 + 28);
   std::printf("after warrior: class=%d background=%d next=%d\n", menu.selected_class(),
