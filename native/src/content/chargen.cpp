@@ -276,18 +276,33 @@ const ChargenBackground& ChargenData::background(int id) const {
   throw ChargenDataError("unknown background id " + std::to_string(id));
 }
 
-const ChargenHeadPresetSet* ChargenData::head_presets_for(int race_id, int gender_id) const {
+namespace {
+const ChargenHeadPresetSet* named_resource_set_for(const std::vector<ChargenHeadPresetSet>& sets,
+                                                   int race_id, int gender_id) {
   const std::string race_token = origin_race_token(race_id);
   if (race_token.empty()) {
     return nullptr;
   }
   const std::string section = race_token + (gender_id == 2 ? "_female" : "_male");
-  for (const auto& set : head_presets) {
+  for (const auto& set : sets) {
     if (set.section == section) {
       return &set;
     }
   }
   return nullptr;
+}
+}  // namespace
+
+const ChargenHeadPresetSet* ChargenData::head_presets_for(int race_id, int gender_id) const {
+  return named_resource_set_for(head_presets, race_id, gender_id);
+}
+
+const ChargenHeadPresetSet* ChargenData::hair_presets_for(int race_id, int gender_id) const {
+  return named_resource_set_for(hair_presets, race_id, gender_id);
+}
+
+const ChargenHeadPresetSet* ChargenData::beard_presets_for(int race_id, int gender_id) const {
+  return named_resource_set_for(beard_presets, race_id, gender_id);
 }
 
 std::vector<const ChargenSoundSet*> ChargenData::sound_sets_for(int race_id,
@@ -717,22 +732,49 @@ ChargenData load_chargen_data(const ResourceManager& manager, const ChargenStrin
     if (!resolution.missing()) {
       try {
         const auto root = dao::xml::parse(manager.read_resolution(resolution));
-        if (const auto* heads = root.child("heads"); heads != nullptr) {
-          for (const auto& section : heads->children) {
+        auto parse_sections = [&](const char* tag, std::vector<ChargenHeadPresetSet>& out,
+                                  bool keep_empty) {
+          const auto* node = root.child(tag);
+          if (node == nullptr) {
+            return;
+          }
+          for (const auto& section : node->children) {
             ChargenHeadPresetSet set;
             set.section = section.name;
             for (const auto& resource : section.children) {
               if (resource.name != "resource") {
                 continue;
               }
-              if (const auto* name = resource.attribute("name");
-                  name != nullptr && !name->empty()) {
-                set.presets.push_back(*name);
+              if (const auto* name = resource.attribute("name"); name != nullptr) {
+                if (keep_empty || !name->empty()) {
+                  set.presets.push_back(*name);
+                }
               }
             }
-            data.head_presets.push_back(std::move(set));
+            out.push_back(std::move(set));
           }
-        }
+        };
+        auto parse_names = [&](const char* tag, std::vector<std::string>& out) {
+          const auto* node = root.child(tag);
+          if (node == nullptr) {
+            return;
+          }
+          for (const auto& resource : node->children) {
+            if (resource.name != "resource") {
+              continue;
+            }
+            if (const auto* name = resource.attribute("name"); name != nullptr && !name->empty()) {
+              out.push_back(*name);
+            }
+          }
+        };
+        parse_sections("heads", data.head_presets, false);
+        parse_sections("hairs", data.hair_presets, false);
+        parse_sections("beards", data.beard_presets, true);
+        parse_names("hair_colors", data.hair_colors);
+        parse_names("brow_stubble_colors", data.brow_stubble_colors);
+        parse_names("skin_colors", data.skin_colors);
+        parse_names("eyes_colors", data.eye_colors);
       } catch (const std::exception&) {
         // Missing/unreadable morph config leaves the preset list empty; the
         // UI falls back to the origin seed's preset.

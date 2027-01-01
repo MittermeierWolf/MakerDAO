@@ -9,7 +9,8 @@ namespace dao::viewer {
 bool build_player_body(PlayerBody& body, const ResourceManager& manager,
                        const AppearanceTable& appearances, VariationTables& tables,
                        std::string_view template_name, std::string& error,
-                       std::string_view head_morph_override) {
+                       std::string_view head_morph_override,
+                       const HeadMorphOverrides* morph_overrides) {
   std::string entry(template_name);
   if (entry.find('.') == std::string::npos) {
     entry += ".utc";
@@ -74,6 +75,9 @@ bool build_player_body(PlayerBody& body, const ResourceManager& manager,
       morph = default_head_morph(manager, *appearance,
                                  dao::world::gender_code(*document.root));
     }
+  }
+  if (morph_overrides != nullptr) {
+    apply_head_morph_overrides(manager, *morph_overrides, morph);
   }
   std::vector<std::string> meshes = appearance->mesh_names();
   bool wears_helmet = false;

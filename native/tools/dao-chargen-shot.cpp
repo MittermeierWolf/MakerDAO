@@ -177,12 +177,15 @@ int main(int argc, char** argv) {
     const int gender = menu.selected_gender();
     const std::string preset = menu.appearance_preset_name();
     const auto& portrait_settings = menu.portrait_settings();
-    char portrait_key_buffer[192];
+    const auto hair_sliders = menu.appearance_hair_sliders();
+    char portrait_key_buffer[256];
     std::snprintf(portrait_key_buffer, sizeof(portrait_key_buffer),
-                  "%d:%d:%s:%.4f:%.4f:%.4f:%.4f:%.4f:%d:%.4f", race, gender, preset.c_str(),
-                  portrait_settings.pitch, portrait_settings.yaw, portrait_settings.distance,
-                  portrait_settings.horizontal, portrait_settings.vertical,
-                  portrait_settings.background, portrait_settings.expression);
+                  "%d:%d:%s:%.4f:%.4f:%.4f:%.4f:%.4f:%d:%.4f:%d:%d:%d:%d:%d:%d", race,
+                  gender, preset.c_str(), portrait_settings.pitch, portrait_settings.yaw,
+                  portrait_settings.distance, portrait_settings.horizontal,
+                  portrait_settings.vertical, portrait_settings.background,
+                  portrait_settings.expression, hair_sliders[0], hair_sliders[1],
+                  hair_sliders[2], hair_sliders[3], hair_sliders[4], hair_sliders[5]);
     const std::string key = portrait_key_buffer;
     if (key == portrait_key) {
       return;
@@ -192,9 +195,51 @@ int main(int argc, char** argv) {
     const char* gender_token = gender == 2 ? "f" : "m";
     dao::viewer::PlayerBody body;
     std::string error;
+    dao::viewer::HeadMorphOverrides morph_overrides;
+    bool has_morph_overrides = false;
+    const auto& chargen_data = menu.data();
+    if (hair_sliders[0] >= 0) {
+      if (const auto* set = chargen_data.hair_presets_for(race, gender);
+          set != nullptr && hair_sliders[0] < static_cast<int>(set->presets.size())) {
+        morph_overrides.override_hair = true;
+        morph_overrides.hair_mesh = set->presets[static_cast<std::size_t>(hair_sliders[0])];
+        has_morph_overrides = true;
+      }
+    }
+    if (hair_sliders[1] >= 0) {
+      if (const auto* set = chargen_data.beard_presets_for(race, gender);
+          set != nullptr && hair_sliders[1] < static_cast<int>(set->presets.size())) {
+        morph_overrides.override_beard = true;
+        morph_overrides.beard_mesh = set->presets[static_cast<std::size_t>(hair_sliders[1])];
+        has_morph_overrides = true;
+      }
+    }
+    if (hair_sliders[2] >= 0 &&
+        hair_sliders[2] < static_cast<int>(chargen_data.hair_colors.size())) {
+      morph_overrides.override_hair_colour = true;
+      morph_overrides.hair_tint =
+          chargen_data.hair_colors[static_cast<std::size_t>(hair_sliders[2])];
+      has_morph_overrides = true;
+    }
+    if (hair_sliders[3] != -2) {
+      morph_overrides.eyebrows = hair_sliders[3];
+      has_morph_overrides = true;
+    }
+    if (hair_sliders[4] >= 0) {
+      morph_overrides.stubble = hair_sliders[4];
+      has_morph_overrides = true;
+    }
+    if (hair_sliders[5] >= 0 &&
+        hair_sliders[5] < static_cast<int>(chargen_data.brow_stubble_colors.size())) {
+      morph_overrides.override_brow_colour = true;
+      morph_overrides.brow_tint =
+          chargen_data.brow_stubble_colors[static_cast<std::size_t>(hair_sliders[5])];
+      has_morph_overrides = true;
+    }
     if (dao::viewer::build_player_body(
             body, *portrait_manager, *portrait_appearances, *portrait_tables,
-            std::string("player_placeholder_") + race_token + "_" + gender_token, error, preset)) {
+            std::string("player_placeholder_") + race_token + "_" + gender_token, error, preset,
+            has_morph_overrides ? &morph_overrides : nullptr)) {
       dao::viewer::HeadPortraitOptions portrait_options;
       portrait_options.pitch = portrait_settings.pitch;
       portrait_options.yaw = portrait_settings.yaw;
@@ -295,6 +340,18 @@ int main(int argc, char** argv) {
     std::printf("voice preview pcm empty\n");
   }
 #endif
+  // Hair group: show hair/beard/color sliders and change hair + beard + color.
+  menu.click(471, 86 + 2 * 34 + 16);  // Hair group
+  shot("appearance_hair_group");
+  menu.click(710 + 170, 86 + 0 * 34 + 15);  // Hair -> last entry
+  menu.click(710 + 150, 86 + 1 * 34 + 15);  // Beard -> last entry
+  menu.click(710, 86 + 2 * 34 + 15);  // Hair color -> 0
+  shot("appearance_hair_changed");
+  {
+    const auto hair = menu.appearance_hair_sliders();
+    std::printf("hair sliders: hair=%d beard=%d color=%d eyebrows=%d stubble=%d brow_color=%d\n",
+                hair[0], hair[1], hair[2], hair[3], hair[4], hair[5]);
+  }
   // Portrait group: show slider rows and exercise a camera/backdrop change.
   menu.click(471, 86 + 8 * 34 + 16);  // Portrait group
   shot("appearance_portrait_group");

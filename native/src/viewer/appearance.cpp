@@ -481,6 +481,79 @@ namespace dao::viewer {
   return HeadMorph{};
 }
 
+void apply_head_morph_overrides(const ResourceManager& manager,
+                                const HeadMorphOverrides& overrides, HeadMorph& morph) {
+  auto lowered = [](std::string value) {
+    std::transform(value.begin(), value.end(), value.begin(),
+                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    return value;
+  };
+  auto replace_slot = [&](const std::string& token, const std::string& replacement,
+                          bool erase_when_empty) {
+    auto found = morph.meshes.end();
+    for (auto it = morph.meshes.begin(); it != morph.meshes.end(); ++it) {
+      if (lowered(*it).find(token) != std::string::npos) {
+        found = it;
+        break;
+      }
+    }
+    if (replacement.empty()) {
+      if (erase_when_empty) {
+        morph.meshes.erase(std::remove_if(morph.meshes.begin(), morph.meshes.end(),
+                                          [&](const std::string& mesh) {
+                                            return lowered(mesh).find(token) != std::string::npos;
+                                          }),
+                           morph.meshes.end());
+      }
+      return;
+    }
+    if (found != morph.meshes.end()) {
+      *found = replacement;
+    } else {
+      morph.meshes.push_back(replacement);
+    }
+  };
+  if (overrides.override_hair) {
+    replace_slot("_har_", overrides.hair_mesh, false);
+  }
+  if (overrides.override_beard) {
+    replace_slot("_brd_", overrides.beard_mesh, true);
+  }
+  float tint[4] = {1.0F, 1.0F, 1.0F, 1.0F};
+  if (overrides.override_hair_colour && !overrides.hair_tint.empty()) {
+    morph.hair_tint = overrides.hair_tint;
+    if (read_tint(manager, morph.hair_tint, 14000, tint)) {
+      for (std::size_t i = 0; i < 4; ++i) {
+        morph.facial_hair_colour[i] = tint[i];
+      }
+      morph.has_facial_hair = true;
+    }
+  }
+  if (overrides.override_brow_colour && !overrides.brow_tint.empty() &&
+      read_tint(manager, overrides.brow_tint, 14000, tint)) {
+    for (std::size_t i = 0; i < 4; ++i) {
+      morph.facial_hair_colour[i] = tint[i];
+    }
+    morph.has_facial_hair = true;
+  }
+  if (overrides.eyebrows != -2) {
+    for (std::size_t i = 0; i < 4; ++i) {
+      morph.facial_hair_weights[0][i] = 0.0F;
+    }
+    if (overrides.eyebrows >= 0 && overrides.eyebrows <= 3) {
+      morph.facial_hair_weights[0][static_cast<std::size_t>(overrides.eyebrows)] = 1.0F;
+    }
+    morph.has_facial_hair = true;
+  }
+  if (overrides.stubble != -2) {
+    for (std::size_t i = 0; i < 4; ++i) {
+      morph.facial_hair_weights[1][i] =
+          (overrides.stubble & (1 << i)) != 0 ? 1.0F : 0.0F;
+    }
+    morph.has_facial_hair = true;
+  }
+}
+
 [[nodiscard]] FaceShadeInputs face_shade_from_morph(const HeadMorph& morph) {
   FaceShadeInputs inputs;
   inputs.diffuse = morph.face_diffuse;

@@ -803,6 +803,25 @@ Hardcore/Nightmare) recorded in `docs/reverse-engineering/phase-148-difficulty.m
 combat scaling columns remain unmapped (state is script-queryable only). Details in
 `docs/native/phase-148-difficulty-runtime.md`.
 
+## Phase 149 — Hair group sliders with live preview
+
+`ChargenData` now parses chargenmorphcfg.xml hair/beard race-gender presets and
+hair/brow-stubble/skin/eye colour lists. Appearance group 2 ("Hair") renders real
+sliders (Hair, Beard male-only, Hair/Beard Color, Eyebrows -1..3, Stubble male
+non-elf 0..15, Eyebrow Color) with "Preset" sentinel defaults; clicking records
+choices in `ChargenSelection::hair_sliders` and resets on preset/race/gender change.
+`HeadMorphOverrides` + `apply_head_morph_overrides` replace the `_har_` / `_brd_`
+mesh slots, hair/brow tints, eyebrow channel and stubble weight bits on the loaded
+preset; build_player_body accepts the optional overrides. dao-game/dao-chargen-shot
+include the six sliders in the preview cache key and render them; portrait head
+materials now include `_brd_` so beards show in the circular portrait. New
+`appearance-hair-sliders` test; ctest 55/55, pytest 528 passed/20 skipped,
+script_run 253/253. Real-install hair shots `06/07_appearance_hair_*.bmp` show the
+changed long white hair + full beard in both previews. Details/facts/gaps (edits
+are creator-preview only; not yet in save/in-game body) in
+`docs/native/phase-149-chargen-hair-sliders.md` and
+`docs/reverse-engineering/phase-149-hair-sliders.md`.
+
 ## Next Move
 
 1. Real combat follow-up (phases 94/95 targeting, hover glow, 1-point contact,

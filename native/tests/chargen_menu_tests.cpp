@@ -226,6 +226,20 @@ ChargenData make_data() {
   data.head_presets.push_back(preset_set("elf_female", {"EF_CPS_P01.mop"}));
   data.head_presets.push_back(preset_set("dwarf_male", {"DM_CPS_P01.mop"}));
   data.head_presets.push_back(preset_set("dwarf_female", {"DF_CPS_P01.mop", "DF_CPS_P02.mop"}));
+  data.hair_presets = {
+      preset_set("human_male", {"hm_har_blda_0", "hm_har_ha1a_0", "hm_har_hb4a_0"}),
+      preset_set("human_female", {"hf_har_blda_0", "hf_har_ha3a_0"}),
+      preset_set("elf_male", {"em_har_blda_0", "em_har_ha1a_0"}),
+      preset_set("elf_female", {"ef_har_blda_0", "ef_har_ha3a_0"}),
+      preset_set("dwarf_male", {"dm_har_blda_0", "dm_har_ha1a_0"}),
+      preset_set("dwarf_female", {"df_har_blda_0", "df_har_ha3a_0"}),
+  };
+  data.beard_presets = {
+      preset_set("human_male", {"", "hm_brd_b1a_0", "hm_brd_b2a_0"}),
+      preset_set("dwarf_male", {"", "dm_brd_b1a_0", "dm_brd_b2a_0"}),
+  };
+  data.hair_colors = {"t3_har_wht", "t3_har_bln", "t3_har_dbr"};
+  data.brow_stubble_colors = {"t1_stb_wht", "t1_stb_bln", "t1_stb_dbl"};
   data.strings.header_chargen = "Character Generation";
   data.strings.header_appearance = "Appearance and Voice";
   data.strings.header_attributes = "Attributes";
@@ -707,6 +721,58 @@ void test_appearance_portrait_sliders() {
   CHECK(menu.screen() == ChargenScreen::Appearance);
 }
 
+void test_appearance_hair_sliders() {
+  ChargenMenu menu;
+  menu.set_data(make_data());
+  menu.reset();
+  click_race_icon(menu, 2, 0);
+  click_next(menu);
+  CHECK(menu.screen() == ChargenScreen::Appearance);
+  menu.click(471.0, 86.0 + 2.0 * 34.0 + 16.0);
+  CHECK(menu.selected_appearance_group() == 2);
+  CHECK((menu.appearance_hair_sliders() == std::array<int, 6>{-2, -2, -2, -2, -2, -2}));
+  const double track_x = 710.0;
+  const double track_w = 170.0;
+  const auto row_y = [](int row) { return 86.0 + row * 34.0 + 15.0; };
+  // Human male rows: Hair, Beard, Hair Color, Eyebrows, Stubble,
+  // Eyebrow / Stubble Color.
+  menu.click(track_x + track_w, row_y(0));
+  CHECK(menu.appearance_hair_sliders()[0] == 2);
+  menu.click(track_x, row_y(1));
+  CHECK(menu.appearance_hair_sliders()[1] == 0);
+  menu.click(track_x + track_w, row_y(1));
+  CHECK(menu.appearance_hair_sliders()[1] == 2);
+  menu.click(track_x + 0.5 * track_w, row_y(2));
+  CHECK(menu.appearance_hair_sliders()[2] == 1);
+  menu.click(track_x, row_y(3));
+  CHECK(menu.appearance_hair_sliders()[3] == -1);
+  menu.click(track_x + track_w, row_y(3));
+  CHECK(menu.appearance_hair_sliders()[3] == 3);
+  menu.click(track_x + 0.5 * track_w, row_y(4));
+  CHECK(menu.appearance_hair_sliders()[4] == 8);
+  menu.click(track_x, row_y(5));
+  CHECK(menu.appearance_hair_sliders()[5] == 0);
+  // Preset cycling clears the overrides back to the preset defaults.
+  menu.click(471.0, 86.0 + 0.0 * 34.0 + 16.0);  // Preset group
+  menu.key_right();
+  CHECK((menu.appearance_hair_sliders() == std::array<int, 6>{-2, -2, -2, -2, -2, -2}));
+  // Female layout has no Beard/Stubble rows: rows are Hair, Hair Color,
+  // Eyebrows, Eyebrow Color.
+  menu.key_left();
+  menu.click(600.0, 735.0);  // Previous back to RaceGender
+  CHECK(menu.screen() == ChargenScreen::RaceGender);
+  click_race_icon(menu, 0, 1);  // female
+  click_next(menu);
+  CHECK(menu.screen() == ChargenScreen::Appearance);
+  menu.click(471.0, 86.0 + 2.0 * 34.0 + 16.0);
+  menu.click(track_x + track_w, row_y(1));  // Hair Color row for female
+  CHECK(menu.appearance_hair_sliders()[2] == 2);
+  menu.click(track_x + track_w, row_y(3));  // Eyebrow Color row for female
+  CHECK(menu.appearance_hair_sliders()[5] == 2);
+  CHECK(menu.appearance_hair_sliders()[1] == -2);
+  CHECK(menu.appearance_hair_sliders()[4] == -2);
+}
+
 void test_mage_uses_spells() {
   ChargenMenu menu;
   menu.set_data(make_data());
@@ -749,5 +815,6 @@ int main() {
                          {"appearance-voices", test_appearance_voice_sets},
                          {"appearance-portrait", test_appearance_portrait},
                          {"appearance-portrait-sliders", test_appearance_portrait_sliders},
+                         {"appearance-hair-sliders", test_appearance_hair_sliders},
                          {"mage-spells", test_mage_uses_spells}});
 }

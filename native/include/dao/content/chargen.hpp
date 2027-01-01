@@ -204,6 +204,12 @@ struct ChargenData {
   std::vector<BackgroundRow> background_defaults;
   std::vector<ChargenDefaultNames> default_names;
   std::vector<ChargenHeadPresetSet> head_presets;
+  std::vector<ChargenHeadPresetSet> hair_presets;
+  std::vector<ChargenHeadPresetSet> beard_presets;
+  std::vector<std::string> hair_colors;
+  std::vector<std::string> brow_stubble_colors;
+  std::vector<std::string> skin_colors;
+  std::vector<std::string> eye_colors;
   ChargenStrings strings;
 
   [[nodiscard]] const ChargenDefaultNames* default_names_for(int race_id,
@@ -212,6 +218,10 @@ struct ChargenData {
   /// (1 male, 2 female), or null when chargenmorphcfg.xml lacks the section.
   [[nodiscard]] const ChargenHeadPresetSet* head_presets_for(int race_id,
                                                             int gender_id) const;
+  [[nodiscard]] const ChargenHeadPresetSet* hair_presets_for(int race_id,
+                                                            int gender_id) const;
+  [[nodiscard]] const ChargenHeadPresetSet* beard_presets_for(int race_id,
+                                                             int gender_id) const;
   /// Voice/sound-set rows for one race (1 dwarf, 2 elf, 3 human) and gender
   /// (1 male, 2 female), in playersoundsets.gda row order.
   [[nodiscard]] std::vector<const ChargenSoundSet*> sound_sets_for(int race_id,

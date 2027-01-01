@@ -26,8 +26,8 @@ std::string lowered(const char* text) {
 }
 
 bool is_head_material(const std::string& name) {
-  static constexpr const char* kNeedles[] = {"_hed",  "_har_", "_eye",    "_ulm",
-                                             "_brow", "_lash", "_stache", "_beard"};
+  static constexpr const char* kNeedles[] = {"_hed",  "_har_", "_eye", "_ulm", "_brow",
+                                             "_lash", "_stache", "_beard", "_brd_"};
   for (const char* needle : kNeedles) {
     if (name.find(needle) != std::string::npos) {
       return true;

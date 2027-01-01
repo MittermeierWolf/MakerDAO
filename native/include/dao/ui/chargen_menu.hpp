@@ -61,6 +61,9 @@ struct ChargenSelection {
   std::string sound_set;
   /// Portrait framing/backdrop settings chosen in the Portrait slider group.
   ChargenPortraitSettings portrait;
+  /// Hair-group slider choices in order {hair, beard, hair color, eyebrows,
+  /// stubble, eyebrow color}; -2 means "untouched, keep the preset's value".
+  std::array<int, 6> hair_sliders{-2, -2, -2, -2, -2, -2};
 };
 
 /// A single visible ability icon in the Skills / Spells-Talents grid.
@@ -184,6 +187,8 @@ class ChargenMenu {
   [[nodiscard]] bool consume_voice_preview();
   /// Current Portrait-group camera/backdrop settings.
   [[nodiscard]] const ChargenPortraitSettings& portrait_settings() const;
+  /// Current Hair-group slider choices (see ChargenSelection::hair_sliders).
+  [[nodiscard]] std::array<int, 6> appearance_hair_sliders() const;
   [[nodiscard]] int hovered_ability_id() const;
   [[nodiscard]] int selected_ability_id() const;
 

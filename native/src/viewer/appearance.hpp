@@ -41,7 +41,27 @@ struct HeadMorph {
 };
 
 
+/// Character-creator Hair-group overrides applied on top of a loaded
+/// HeadMorph preset (indices/names resolved from chargenmorphcfg.xml).
+struct HeadMorphOverrides {
+  bool override_hair = false;
+  std::string hair_mesh;
+  bool override_beard = false;
+  std::string beard_mesh;  // empty removes the beard mesh
+  bool override_hair_colour = false;
+  std::string hair_tint;
+  bool override_brow_colour = false;
+  std::string brow_tint;
+  int eyebrows = -2;  // -2 keep preset, -1 disable, 0..3 brow shape channel
+  int stubble = -2;   // -2 keep preset, 0..15 facial-hair weight bits
+};
+
 [[nodiscard]] std::string trim_nul(std::string text);
+
+/// Apply Hair-group overrides (hair/beard mesh slot, tints, facial-hair
+/// weight rows) to an already-read morph.
+void apply_head_morph_overrides(const ResourceManager& manager,
+                                const HeadMorphOverrides& overrides, HeadMorph& morph);
 
 
 [[nodiscard]] HeadMorph read_head_morph(const ResourceManager& manager, std::string_view name);
